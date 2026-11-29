@@ -26,6 +26,13 @@ class MockStorage implements StorageDriver {
   }
 
   remove(scope: string): void {
+    // 与真实的 DEFAULT_STORAGE.remove 保持一致：storageKey('') 与
+    // storageKey(undefined) 都是全局键，所以传空 scope 应当清空全局记录。
+    // 早期版本只删 stores，导致「关→开时清全局键」这条行为在测试里不可见。
+    if (!scope) {
+      this.records = []
+      return
+    }
     this.stores.delete(scope)
   }
 }
@@ -804,4 +811,6 @@ test('updateConfig 关掉 globalHistory 时把会话键已有记录并入，不�
   const texts = engine.getHistory().map((r) => r.text)
   assert.ok(texts.includes('global only'), '全局记录不能被丢弃')
   assert.ok(texts.includes('session only'), '会话键原有记录不能被全局列表覆盖')
+  // 关掉跨会话记忆后全局键必须被清空，否则下次再打开会读到上一轮的残留。
+  assert.deepEqual([...storage.records], [], '关→关后全局键应已清空')
 })
