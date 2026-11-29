@@ -7,7 +7,7 @@
  * 浮层 DOM 渲染由 HistoryOverlayController 接管。本模块采用 Coordinator 模式，
  * 拆解为 3 个单一职责的正交 Hooks，消灭发散式变化坏味道。
  */
-import { useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { getPrefs, subscribePrefs } from './prefs.ts'
@@ -266,8 +266,10 @@ function usePromptHistoryHotkeys(params: {
 
     document.addEventListener('keydown', onKeyDown, true)
     return () => {
+      // 只解绑监听即可。浮层的销毁由独立的 useEffect(() => () => overlay.destroy())
+      // 负责；如果这里再调 overlay.hide()，任何一次 effect 重跑都会把浮层收掉，
+      // 而非 draft 驱动的重跑不会再触发 show-panel，浮层就永久消失了。
       document.removeEventListener('keydown', onKeyDown, true)
-      overlay.hide()
     }
   }, [engine, overlay, applyAction, liveRef])
 }
@@ -346,8 +348,42 @@ export function InputHistory(props: InputHistoryProps): null {
     prevPhaseRef.current = phase
   }, [phase, engine])
 
-  /** 渲染搜索快照到历史浮层 */
-  const renderSnapshot = (snapshot: SearchSnapshot): void => {
+  /** 执行引擎产出的声明式动作。
+   *
+   * 必须用 useCallback 固定引用：它被传入 usePromptHistoryHotkeys，而那个
+   * hook 的 effect 依赖数组含 applyAction。每次渲染新建引用会导致 document
+   * keydown 监听被反复重挂，其 cleanup 又会调 overlay.hide()——非 draft 驱动
+   * 的渲染（流式输出、phase 变化）会让浮层就此消失且不再重绘，而 engine 仍
+   * 停在 searching 模式，Enter 入库与菜单判断被连带抑制。
+   *
+   * 依赖里只有 overlay 与 liveRef（都是稳定引用）；T / flashCopied 是模块级导入。
+   * 因为 renderSnapshot 需要反过来调用 applyAction，这里用 ref 打破循环。 */
+  const applyActionRef = useRef<(action: EngineAction) => void>(() => {})
+  const applyAction = useCallback((action: EngineAction): void => {
+    if (action.type === 'none') return
+    if (action.type === 'set-draft') {
+      liveRef.current.inputActions.setDraft(action.text)
+      overlay.hide()
+      requestAnimationFrame(() => {
+        const host = editorHost()
+        if (host === null) return
+        focusEditor(host)
+        setEditorCaret(host, action.caret === 'start' ? 0 : action.text.length)
+      })
+    } else if (action.type === 'show-panel') {
+      hideSelectionToolbar()
+      renderSnapshotRef.current(action.snapshot)
+    } else if (action.type === 'hide-panel') {
+      overlay.hide()
+    } else if (action.type === 'flash-hint') {
+      flashCopied(null, T(action.hintKey))
+    }
+  }, [liveRef, overlay])
+  applyActionRef.current = applyAction
+
+  /** 渲染搜索快照到历史浮层（同样需要固定引用，见上） */
+  const renderSnapshotRef = useRef<(snapshot: SearchSnapshot) => void>(() => {})
+  const renderSnapshot = useCallback((snapshot: SearchSnapshot): void => {
     const prefs = getPrefs()
     const now = Date.now()
     const entries = snapshot.hits.map((idx) => snapshot.entries[idx])
@@ -363,33 +399,12 @@ export function InputHistory(props: InputHistoryProps): null {
         total: snapshot.entries.length,
       },
       {
-        onPick: (index) => applyAction(engine.acceptSearch(index)),
-        onDismiss: () => applyAction(engine.cancelSearch()),
+        onPick: (index) => applyActionRef.current(engine.acceptSearch(index)),
+        onDismiss: () => applyActionRef.current(engine.cancelSearch()),
       },
     )
-  }
-
-  /** 执行引擎产出的声明式动作 */
-  const applyAction = (action: EngineAction): void => {
-    if (action.type === 'none') return
-    if (action.type === 'set-draft') {
-      liveRef.current.inputActions.setDraft(action.text)
-      overlay.hide()
-      requestAnimationFrame(() => {
-        const host = editorHost()
-        if (host === null) return
-        focusEditor(host)
-        setEditorCaret(host, action.caret === 'start' ? 0 : action.text.length)
-      })
-    } else if (action.type === 'show-panel') {
-      hideSelectionToolbar()
-      renderSnapshot(action.snapshot)
-    } else if (action.type === 'hide-panel') {
-      overlay.hide()
-    } else if (action.type === 'flash-hint') {
-      flashCopied(null, T(action.hintKey))
-    }
-  }
+  }, [engine, overlay])
+  renderSnapshotRef.current = renderSnapshot
 
   // 组件卸载时释放浮层资源
   useEffect(() => {
