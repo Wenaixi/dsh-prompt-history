@@ -379,7 +379,12 @@ export function InputHistory(props: InputHistoryProps): null {
       flashCopied(null, T(action.hintKey))
     }
   }, [liveRef, overlay])
-  applyActionRef.current = applyAction
+  // ref 的写入放在 effect 里：React 明确要求不在渲染期读写 ref.current
+  // （唯一例外是「只初始化一次」的写法）。移到这里语义不变——ref 只在事件
+  // 回调中被读，而事件不可能在首渲染与 effect 之间发生。
+  useEffect(() => {
+    applyActionRef.current = applyAction
+  }, [applyAction])
 
   /** 渲染搜索快照到历史浮层（同样需要固定引用，见上） */
   const renderSnapshotRef = useRef<(snapshot: SearchSnapshot) => void>(() => {})
@@ -404,7 +409,9 @@ export function InputHistory(props: InputHistoryProps): null {
       },
     )
   }, [engine, overlay])
-  renderSnapshotRef.current = renderSnapshot
+  useEffect(() => {
+    renderSnapshotRef.current = renderSnapshot
+  }, [renderSnapshot])
 
   // 组件卸载时释放浮层资源
   useEffect(() => {
