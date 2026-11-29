@@ -786,3 +786,22 @@ test('25. 多行输入非首行/非末行绝对不拦截：保留给输入框内
   })
   assert.equal(resCtrlP.handled, false, '非首行按 Ctrl+P 绝对不拦截')
 })
+
+test('updateConfig 关掉 globalHistory 时把会话键已有记录并入，不静默覆盖', () => {
+  const clock = new MockClock()
+  const storage = new MockStorage()
+  // 全局键里有一条；某个会话键里有另一条（模拟该会话之前留下的历史）
+  storage.save([{ text: 'global only', time: 1, seq: 1 }])
+  storage.save([{ text: 'session only', time: 2, seq: 2 }], 'session-a')
+
+  const engine = new PromptHistoryEngine({ ...baseConfig, globalHistory: true }, storage, clock)
+  engine.switchSession('session-a')
+
+  // 关闭跨会话记忆：旧实现会把 this.history（此刻是全局列表）写进会话键，
+  // 覆盖掉会话原有的 'session only'。修复后两条都要在。
+  engine.updateConfig({ globalHistory: false })
+
+  const texts = engine.getHistory().map((r) => r.text)
+  assert.ok(texts.includes('global only'), '全局记录不能被丢弃')
+  assert.ok(texts.includes('session only'), '会话键原有记录不能被全局列表覆盖')
+})
