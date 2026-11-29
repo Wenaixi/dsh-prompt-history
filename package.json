@@ -45,6 +45,7 @@
     },
     "client": {
       "inject": [
+        "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-api-session-controller",
         "@deepseek-ai/dsh-client-ui-session",
         "@deepseek-ai/dsh-client-ui-conversation",
@@ -72,7 +73,7 @@
   ],
   "license": "MIT",
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.1.0 <5.0.0",
+    "@deepseek-ai/cordis": "^4.1.0",
     "@deepseek-ai/dsh-client-locale": ">=0.2.2-rc.1",
     "@deepseek-ai/dsh-api-session-controller": ">=0.2.2-rc.1",
     "@deepseek-ai/dsh-client-ui-session": ">=0.2.2-rc.1",
