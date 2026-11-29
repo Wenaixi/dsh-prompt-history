@@ -211,8 +211,30 @@ export class PromptHistoryEngine {
   /** 动态更新配置（处理运行时容量缩容、开关变更） */
   public updateConfig(patch: Partial<PromptHistoryConfig>): void {
     const prevCap = this.config.maxHistoryItems
+    const prevGlobal = this.config.globalHistory
     this.config = { ...this.config, ...patch }
     const nextCap = this.config.maxHistoryItems
+    const nextGlobal = this.config.globalHistory
+
+    // globalHistory 翻转必须做数据迁移，否则下一次 persistCurrent 会静默覆盖
+    // 另一侧的存储：关→开时用当前会话列表覆盖全局键、开→关时用全局列表覆盖
+    // 会话键。两条路径都只需在设置卡点一下开关就会触发，且不可恢复。
+    if (prevGlobal !== nextGlobal && this.currentSessionId !== null) {
+      if (nextGlobal) {
+        // 关 → 开：把全局存储里已有的记录并入当前列表，按时间/序号去重排序。
+        const stored = this.storage.load()
+        this.history = [...stored, ...this.history]
+        this.sessionHistories.set(this.currentSessionId, this.history)
+      } else {
+        // 开 → 关：先把全局列表与当前会话列表合并，落进会话键，再清空全局键。
+        this.history = [...this.history, ...this.storage.load(this.currentSessionId)]
+        this.sessionHistories.set(this.currentSessionId, this.history)
+        this.storage.remove?.('')
+      }
+      this.sortAndClamp()
+      this.persistCurrent()
+      return
+    }
 
     if (this.history.length > nextCap) {
       this.sortAndClamp()
