@@ -82,6 +82,38 @@ function storageKey(scope?: string): string {
   return scope !== undefined && scope !== '' ? `${STORAGE_PREFIX}.session:${scope}` : `${STORAGE_PREFIX}.global`
 }
 
+/** 保留的会话历史键上限（不含 global 键与当前会话）。 */
+const MAX_STORED_SESSIONS = 50
+
+/**
+ * 淘汰超出上限的会话历史键。
+ *
+ * localStorage 没有可靠的键龄信息，这里用「枚举顺序 + 跳过当前会话」近似 LRU：
+ * 浏览器实现通常按插入顺序枚举，所以先出现的更可能是旧会话。精确 LRU 需要给
+ * 每个键单独记 lastAccess，会改变数据结构、增加写入量，收益不成比例——先用
+ * 一个有界上限把「无限增长」堵住，够用即可。
+ */
+function evictOldSessions(currentScope?: string): void {
+  try {
+    const currentKey = storageKey(currentScope)
+    const keys: string[] = []
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i)
+      if (key !== null && key.startsWith(`${STORAGE_PREFIX}.session:`) && key !== currentKey) {
+        keys.push(key)
+      }
+    }
+    // 当前会话这条之后还会写入，所以只要「其它会话」不超过上限即可。
+    const overflow = keys.length - MAX_STORED_SESSIONS
+    for (let i = 0; i < overflow; i += 1) {
+      const victim = keys[i]
+      if (victim !== undefined) localStorage.removeItem(victim)
+    }
+  } catch {
+    // 枚举失败不影响主写入路径
+  }
+}
+
 const DEFAULT_STORAGE: StorageDriver = {
   load: (scope?: string) => {
     try {
@@ -107,9 +139,17 @@ const DEFAULT_STORAGE: StorageDriver = {
   save: (records, scope?: string) => {
     try {
       if (typeof localStorage === 'undefined') return
+      // 全局预算：本插件的键按会话各存一份，单会话有 maxHistoryItems 约束，
+      // 但会话数没有上限。长期使用 + 频繁切换会话会让 localStorage 一路涨到
+      // 配额顶，而配额超限的写入是被 catch 吞掉的——用户看到的是「历史忽然
+      // 不记了」，却没有任何提示。这里在写之前先淘汰最旧的会话键。
+      evictOldSessions(scope)
       localStorage.setItem(storageKey(scope), JSON.stringify(records))
-    } catch {
-      /* storage quota exceeded or restricted */
+    } catch (e) {
+      // 不再完全静默：配额超限是「写入悄悄失效」类问题，留一条可排查的痕迹。
+      if (typeof console !== 'undefined') {
+        console.debug('[dsh-prompt-history] 历史写入失败（可能是 localStorage 配额）:', e)
+      }
     }
   },
   remove: (scope: string) => {
