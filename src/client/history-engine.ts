@@ -210,7 +210,6 @@ export class PromptHistoryEngine {
 
   /** 动态更新配置（处理运行时容量缩容、开关变更） */
   public updateConfig(patch: Partial<PromptHistoryConfig>): void {
-    const prevCap = this.config.maxHistoryItems
     const prevGlobal = this.config.globalHistory
     this.config = { ...this.config, ...patch }
     const nextCap = this.config.maxHistoryItems
