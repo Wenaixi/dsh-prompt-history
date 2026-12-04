@@ -6,6 +6,39 @@
 
 ## [Unreleased]
 
+## [2.8.4] - 2026-12-04
+
+### Fixed
+
+- **流式输出时历史浮层消失且不再重绘**：`InputHistory.tsx` 的 `applyAction` 与
+  `renderSnapshot` 每次渲染都是新函数引用，导致 `usePromptHistoryHotkeys` 的 effect
+  反复重挂，cleanup 每次都调用 `overlay.hide()`。非 draft 驱动的渲染（如流式输出）
+  会让浮层消失且不再出现，引擎仍停在 searching 态，连带抑制 Enter 入库与菜单。
+  两个函数改为 `useCallback` 固定引用（互引用处用 ref 打破循环依赖），并把
+  `overlay.hide()` 从 effect cleanup 中移除。
+- **`globalHistory` 开关翻转时丢数据**：关到开时用会话列表覆盖全局键，开到关时用
+  全局列表覆盖会话键，点一下设置开关就丢一边的历史。改为检测翻转时先合并两侧再
+  排序截断。
+- **历史存储无会话数上限**：单会话有 `maxHistoryItems` 限制，但会话总数没有上限，
+  配额超限后的异常被 catch 完全吞掉。新增全局 50 会话上限并淘汰最旧会话；配额
+  失败改为 `console.debug` 留痕。
+- **`dsh.client.inject` 缺 `@deepseek-ai/dsh-client-ui-primitives`**：`lib/client.js`
+  依赖它但未声明，宿主收窄模块表后整个配置面板会静默消失。已补齐，并新增
+  `test/client-manifest.test.ts` 静态门禁（`require` 目标必须全在
+  inject ∪ peer ∪ deps）。
+
+### Changed
+
+- `history-engine.ts` 删除 `updateConfig` 里从未被读取的 `prevCap` 变量。
+- `InputHistory.tsx` 的 ref 赋值从渲染期移入 `useEffect`，不再违反 React 的渲染期
+  不可写 ref 约定。
+
+### Tests
+
+- `MockStorage.remove('')` 改为与真实 `DEFAULT_STORAGE.remove('')` 同语义（清全局键），
+  此前该行为在测试中完全不可见。
+- 新增迁移与清空断言，覆盖 `globalHistory` 翻转的两个方向。
+
 ## [2.8.3] - 2026-11-25
 
 ### Changed
