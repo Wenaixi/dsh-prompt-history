@@ -6,6 +6,29 @@
 
 ## [Unreleased]
 
+## [2.8.5] - 2026-12-05
+
+### Fixed
+
+- **前导空格隐私约定在会话回填路径上失效**：`ignoreLeadingSpace` 承诺「提示词前
+  加一个空格就不进历史」。实时输入路径读的是原始文本，守卫有效；但会话消息回填
+  路径不同——`promptMessage()` 先 trim 再产出 `text`，`supplementMessages` 随后
+  对 `msg.text.startsWith(' ')` 判空，而该文本已被 trim，恒不命中。
+  后果是安装插件前就存在的、别端发来的、或从旧会话恢复的消息，会被以明文写入
+  localStorage——用户明确不想留下的文本静默落盘。
+  原有测试直接向 `ingestMessages` 喂带空格的原文本，等于自己绕过真实链路，
+  属假阳性覆盖。
+  现在 `PromptMessage` 新增 `leadingSpace` 字段（在 trim 之前判定原始文本），
+  `supplementMessages` 改读该标志，同时保留对旧形态（调用方直接传带空格的 text）
+  的识别。
+
+- **单会话模式下双击 Esc 存的草稿永不落盘**：`appendManualDraft` 的收尾只在
+  `if (globalOn)` 分支调 `storage.save`。默认配置 `globalHistory: false`，于是
+  用户在输入框双击 Esc 存下的草稿只活在内存里——刷新页面或切走会话再切回来就
+  永久丢失。这是用户主动按快捷键保存的内容，界面有反馈、不报错，属静默数据丢失。
+  同文件的 `recordPrompt` 与 `supplementMessages` 都走 `persistCurrent()`，
+  它已按 `globalHistory` 正确分流，只有这条路径漏了。
+
 ## [2.8.4] - 2026-12-04
 
 ### Fixed
