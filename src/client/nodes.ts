@@ -17,6 +17,13 @@ export interface PromptMessage {
   readonly text: string | null
   /** 会话源事件的 Unix 毫秒时间戳；不可用时为 0。 */
   readonly time: number
+  /**
+   * 原始文本（trim 之前）是否以空格开头。
+   *
+   * 「前导空格不进历史」是用户可见的隐私约定，判定必须基于原始文本：
+   * text 字段是 trim 后的正文，从它永远读不出这个信号。
+   */
+  readonly leadingSpace: boolean
 }
 
 /** 提取节点序号 seq（支持穿透 node.data 与 anchorSeq）。 */
@@ -95,6 +102,8 @@ export function promptMessage(node: unknown): PromptMessage | null {
   }
 
   if (extractedText === null) return null
+  // 前导空格必须在 trim 之前判定：trim 之后就再也读不出这个信号了。
+  const leadingSpace = extractedText.startsWith(' ')
   const trimmed = extractedText.trim()
   if (trimmed === '') return null
 
@@ -103,5 +112,6 @@ export function promptMessage(node: unknown): PromptMessage | null {
     seq,
     text: trimmed,
     time,
+    leadingSpace,
   }
 }
