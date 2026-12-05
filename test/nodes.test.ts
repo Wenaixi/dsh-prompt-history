@@ -18,6 +18,7 @@ test('nodes: parses standard DSH 0.2.0-rc.2 UserMessageNode', () => {
     seq: 42,
     text: '请帮我写一个测试',
     time: 1729000000000,
+    leadingSpace: false,
   })
 })
 
@@ -37,6 +38,9 @@ test('nodes: parses standard DSH 0.2.0-rc.2 SteeringMessageNode', () => {
     seq: 50,
     text: '立刻停止当前任务',
     time: 1729000005000,
+    // 原始文本 '  立刻停止当前任务  ' 两侧都有空格，前导空格标志必须为 true：
+    // 这正是「前导空格不进历史」要识别的形态。
+    leadingSpace: true,
   })
 })
 
@@ -57,6 +61,7 @@ test('nodes: concats multiple text blocks within content', () => {
     seq: 60,
     text: '第一行内容\n第二行内容',
     time: 1729000010000,
+    leadingSpace: false,
   })
 })
 
@@ -104,6 +109,7 @@ test('nodes: parses chatNode wrapped UserMessageNode with node.data', () => {
     seq: 101,
     text: '包装节点中的问题',
     time: 1729000020000,
+    leadingSpace: false,
   })
 })
 
@@ -126,6 +132,7 @@ test('nodes: parses slash command node with name and args', () => {
     seq: 102,
     text: '/plan 实现全域无损历史加载',
     time: 1729000030000,
+    leadingSpace: false,
   })
 })
 
@@ -143,6 +150,7 @@ test('nodes: parses slash command node with name only', () => {
     seq: 103,
     text: '/help',
     time: 1729000040000,
+    leadingSpace: false,
   })
 })
 
@@ -167,12 +175,14 @@ test('nodes: parses question-reply and command-input nodes', () => {
     seq: 104,
     text: '是的，请继续执行方案 A',
     time: 1729000050000,
+    leadingSpace: false,
   })
   assert.deepEqual(promptMessage(cmdInput), {
     kind: 'command-input',
     seq: 105,
     text: 'goal create 探索高级思路',
     time: 1729000060000,
+    leadingSpace: false,
   })
 })
 
@@ -194,11 +204,13 @@ test('nodes: parses content as raw string or block with direct text', () => {
     seq: 106,
     text: '纯文本提示词',
     time: 1729000070000,
+    leadingSpace: false,
   })
   assert.deepEqual(promptMessage(directTextBlockNode), {
     kind: 'user',
     seq: 107,
     text: '无 type 字段但有 text 的块',
     time: 1729000080000,
+    leadingSpace: false,
   })
 })
