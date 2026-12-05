@@ -370,6 +370,41 @@ test('9. ignoreLeadingSpace 隐私特性：前导空格提示词不记录入历�
   assert.equal(cleanEngine.getHistory().length, 0, '双击清空的前导空格草稿同样不入历史')
 })
 
+test('9c. 单会话模式下双击 Esc 存的草稿必须落盘', () => {
+  // 默认配置 globalHistory: false。早先 appendManualDraft 只在 globalOn 时
+  // 写盘，于是用户主动按快捷键保存的草稿只活在内存里——刷新页面或切走
+  // 会话再切回来就永久消失，而且界面有反馈、不报错。
+  const storage = new MockStorage()
+  const engine = new PromptHistoryEngine(
+    { ...baseConfig, globalHistory: false },
+    storage,
+    new MockClock()
+  )
+  engine.switchSession('sess-draft')
+  engine.onKeyDown({
+    key: 'Escape',
+    currentDraft: 'manual-draft-text',
+    isCaretOnFirstLine: true,
+    isCaretOnLastLine: true,
+  })
+  // 双击 Esc：第一次清空，第二次落库
+  engine.onKeyDown({
+    key: 'Escape',
+    currentDraft: 'manual-draft-text',
+    isCaretOnFirstLine: true,
+    isCaretOnLastLine: true,
+  })
+
+  assert.equal(engine.getHistory()[0]?.text, 'manual-draft-text', '内存里有这条')
+
+  // 核心断言：必须真的写进该会话的存储，而不只是内存
+  const persisted = storage.load('sess-draft')
+  assert.ok(
+    persisted.some((r) => r.text === 'manual-draft-text'),
+    '草稿必须落盘到会话键，否则刷新即丢失',
+  )
+})
+
 test('10. switchSession 会话切换重置所有瞬态状态', () => {
   const engine = new PromptHistoryEngine(baseConfig, new MockStorage(), new MockClock())
   engine.ingestMessages([{ seq: 1, text: 'msg', time: 100 }])
