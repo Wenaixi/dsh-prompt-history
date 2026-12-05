@@ -707,8 +707,13 @@ export class PromptHistoryEngine {
     if (this.history.length > cap) {
       this.history.splice(0, this.history.length - cap)
     }
-    if (globalOn) {
-      this.storage.save(this.history)
-    }
+    // 统一走 persistCurrent：它按 globalHistory 分流到全局键或会话键，
+    // 并同步 sessionHistories。
+    //
+    // 早先这里只写 `if (globalOn) storage.save(...)`，于是默认配置
+    // （globalHistory: false）下，双击 Esc 存下的草稿只活在内存里——
+    // 刷新页面或切走会话再切回来就永久消失。用户主动按快捷键保存的内容
+    // 静默丢失，且界面有反馈、不报错。
+    this.persistCurrent()
   }
 }
