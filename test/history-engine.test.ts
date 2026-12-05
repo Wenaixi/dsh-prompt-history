@@ -7,6 +7,7 @@ import {
   type PromptHistoryConfig,
   type StorageDriver,
 } from '../src/client/history-engine.ts'
+import { promptMessage } from '../src/client/nodes.ts'
 
 class MockStorage implements StorageDriver {
   records: HistoryRecord[] = []
@@ -331,8 +332,7 @@ test('8. 跨会话容量 FIFO 截断与消息流去重', () => {
   assert.equal(storage.records.length, 3)
 })
 
-test('9. ignoreLeadingSpace 隐私特性：前导空格提示词不记录入历史', () => {
-  const engine = new PromptHistoryEngine(
+test('9. ignoreLeadingSpace 隐私特性：前导空格提示词不记录入历史', () => {  const engine = new PromptHistoryEngine(
     { ...baseConfig, ignoreLeadingSpace: true },
     new MockStorage(),
     new MockClock()
@@ -368,6 +368,42 @@ test('9. ignoreLeadingSpace 隐私特性：前导空格提示词不记录入历�
     isCaretOnLastLine: true,
   })
   assert.equal(cleanEngine.getHistory().length, 0, '双击清空的前导空格草稿同样不入历史')
+})
+
+test('9b. ignoreLeadingSpace 经过 promptMessage 真实链路仍然生效', () => {
+  // 上面第 9 条直接给 ingestMessages 喂带空格的原文本，等于绕开了真实链路：
+  // 会话回填时文本先经过 promptMessage 的 trim，前导空格在那一步就没了，
+  // 于是 startsWith(' ') 恒为 false，隐私约定静默失效。
+  // 这里必须从 promptMessage 出发走同一条路。
+  const node = {
+    kind: 'user',
+    seq: 77,
+    content: [{ type: 'text', text: ' sk-secret-via-session-path' }],
+  }
+  const parsed = promptMessage(node)
+  assert.ok(parsed, 'promptMessage 应解析出消息')
+  assert.equal(parsed.leadingSpace, true, '原始文本的前导空格必须被记录下来')
+  assert.equal(parsed.text, 'sk-secret-via-session-path', '正文仍然是 trim 后的文本')
+
+  const engine = new PromptHistoryEngine(
+    { ...baseConfig, ignoreLeadingSpace: true },
+    new MockStorage(),
+    new MockClock()
+  )
+  engine.ingestMessages([parsed])
+  engine.supplementMessages([parsed])
+  assert.equal(engine.getHistory().length, 0, '经真实链路回填也不得进入历史')
+
+  // 反证：没有前导空格的消息必须正常入库，避免守卫过度拦截
+  const normal = promptMessage({
+    kind: 'user',
+    seq: 78,
+    content: [{ type: 'text', text: 'normal prompt' }],
+  })
+  assert.ok(normal)
+  assert.equal(normal.leadingSpace, false)
+  engine.ingestMessages([normal])
+  assert.equal(engine.getHistory().length, 1, '普通消息仍然正常入库')
 })
 
 test('9c. 单会话模式下双击 Esc 存的草稿必须落盘', () => {

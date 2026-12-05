@@ -386,14 +386,20 @@ export class PromptHistoryEngine {
    * 无论旧消息是滚动加载还是异步回声，增量补充未记录条目并按时间戳单调升序严格对齐。
    * @returns 是否产生了实际新增或时序更新
    */
-  public supplementMessages(messages: ReadonlyArray<{ seq: number; text: string | null; time: number }>): boolean {
+  public supplementMessages(
+    messages: ReadonlyArray<{ seq: number; text: string | null; time: number; leadingSpace?: boolean }>,
+  ): boolean {
     if (!this.config.historyEnabled || messages.length === 0) return false
     const ignoreSpace = this.config.ignoreLeadingSpace ?? false
     let mutated = false
 
     for (const msg of messages) {
       if (msg.text === null || msg.text.trim() === '') continue
-      if (ignoreSpace && msg.text.startsWith(' ')) continue
+      // 前导空格要读原始文本的标志位。msg.text 已是 trim 后的正文，
+      // 对它做 startsWith(' ') 恒为 false，等于隐私约定完全失效。
+      // 同时保留对旧形态（调用方直接给带空格的 text）的识别，避免外部
+      // 传老形状对象时隐私守卫突然失灵。
+      if (ignoreSpace && (msg.leadingSpace === true || msg.text.startsWith(' '))) continue
 
       // 1. 优先按权威序号 seq 匹配（单会话中 seq > 0 是绝对唯一真源）
       let existingIndex = msg.seq > 0 ? this.history.findIndex((h) => h.seq === msg.seq) : -1
@@ -475,7 +481,9 @@ export class PromptHistoryEngine {
   }
 
   /** 吸收宿主消息流（委托给增量补充中枢） */
-  public ingestMessages(messages: ReadonlyArray<{ seq: number; text: string | null; time: number }>): void {
+  public ingestMessages(
+    messages: ReadonlyArray<{ seq: number; text: string | null; time: number; leadingSpace?: boolean }>,
+  ): void {
     this.supplementMessages(messages)
   }
 
