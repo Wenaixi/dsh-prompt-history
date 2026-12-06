@@ -4,7 +4,7 @@
 
 [![npm](https://img.shields.io/npm/v/@wenaixi%2Fdsh-prompt-history?label=npm&color=CB3837)](https://www.npmjs.com/package/@wenaixi/dsh-prompt-history)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-Plugin-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.2.x-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-5FA04E)](https://nodejs.org)
 [![pnpm](https://img.shields.io/badge/pnpm-%3E%3D11-F69220)](https://pnpm.io)
 
@@ -21,16 +21,16 @@ DeepSeek Harness (DSH) Web GUI 输入框交互增强插件。完整复刻 Claude
 
 ```bash
 # A — npm 官方源安装（推荐，自动获取最新版）
-dsh plugin --profile web add @wenaixi/dsh-prompt-history
+dsh plugin --profile <profile> add @wenaixi/dsh-prompt-history
 
 # B — GitHub 直装（绕过镜像延迟）
-dsh plugin --profile web add github:Wenaixi/dsh-prompt-history
+dsh plugin --profile <profile> add github:Wenaixi/dsh-prompt-history
 
 # 验证配置加载
-dsh --profile web --dump-config | grep -A2 "dsh-prompt-history"
+dsh --profile <profile> --dump-config | grep -A2 "dsh-prompt-history"
 
 # 进入会话，刷新页面即可直接使用
-dsh --profile web
+dsh --profile <profile>
 ```
 
 要锁版本就在包名后加 `@<version>` 或 `#v<version>`（具体版本以 `npm view @wenaixi/dsh-prompt-history version` 当前发布为准）。
@@ -40,12 +40,12 @@ dsh --profile web
 ```bash
 git clone https://github.com/Wenaixi/dsh-prompt-history && cd dsh-prompt-history
 pnpm install && pnpm build && node --experimental-strip-types --test test/*.test.ts
-dsh plugin --profile web add ./                           # 本地目录安装
-pnpm pack && dsh plugin --profile web add ./wenaixi-dsh-prompt-history-*.tgz
+dsh plugin --profile <profile> add ./                           # 本地目录安装
+pnpm pack && dsh plugin --profile <profile> add ./wenaixi-dsh-prompt-history-*.tgz
 
 # 更新 / 卸载
-dsh plugin --profile web add @wenaixi/dsh-prompt-history
-dsh plugin --profile web remove @wenaixi/dsh-prompt-history
+dsh plugin --profile <profile> add @wenaixi/dsh-prompt-history
+dsh plugin --profile <profile> remove @wenaixi/dsh-prompt-history
 ```
 
 ## 是什么
