@@ -4,7 +4,7 @@
 
 [![npm](https://img.shields.io/npm/v/@wenaixi%2Fdsh-prompt-history?label=npm&color=CB3837)](https://www.npmjs.com/package/@wenaixi/dsh-prompt-history)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-Plugin-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.2.x-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-5FA04E)](https://nodejs.org)
 [![pnpm](https://img.shields.io/badge/pnpm-%3E%3D11-F69220)](https://pnpm.io)
 
@@ -21,16 +21,16 @@ Requires the DSH runtime (`npm i -g @deepseek-ai/dsh`). Node and pnpm floors are
 
 ```bash
 # A — npm channel (recommended, installs latest release)
-dsh plugin --profile web add @wenaixi/dsh-prompt-history
+dsh plugin --profile <profile> add @wenaixi/dsh-prompt-history
 
 # B — GitHub direct install (bypasses mirror latency)
-dsh plugin --profile web add github:Wenaixi/dsh-prompt-history
+dsh plugin --profile <profile> add github:Wenaixi/dsh-prompt-history
 
 # Verify configuration parsing
-dsh --profile web --dump-config | grep -A2 "dsh-prompt-history"
+dsh --profile <profile> --dump-config | grep -A2 "dsh-prompt-history"
 
 # Launch session — refresh the page to use immediately
-dsh --profile web
+dsh --profile <profile>
 ```
 
 To pin a specific version, append `@<version>` or `#v<version>` to the package name (check `npm view @wenaixi/dsh-prompt-history version` for current releases).
@@ -40,12 +40,12 @@ Local development or offline tarball installation:
 ```bash
 git clone https://github.com/Wenaixi/dsh-prompt-history && cd dsh-prompt-history
 pnpm install && pnpm build && node --experimental-strip-types --test test/*.test.ts
-dsh plugin --profile web add ./                           # Install from local directory
-pnpm pack && dsh plugin --profile web add ./wenaixi-dsh-prompt-history-*.tgz
+dsh plugin --profile <profile> add ./                           # Install from local directory
+pnpm pack && dsh plugin --profile <profile> add ./wenaixi-dsh-prompt-history-*.tgz
 
 # Update / Uninstall
-dsh plugin --profile web add @wenaixi/dsh-prompt-history
-dsh plugin --profile web remove @wenaixi/dsh-prompt-history
+dsh plugin --profile <profile> add @wenaixi/dsh-prompt-history
+dsh plugin --profile <profile> remove @wenaixi/dsh-prompt-history
 ```
 
 ## What It Is
