@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [2.8.7] - 2026-12-12
+
 ### Changed
 
 - **对齐 DSH 0.3.0-alpha.1 宿主基线**：`devDependencies` 的 `@deepseek-ai/*` 全家族由
