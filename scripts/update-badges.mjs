@@ -21,10 +21,13 @@ const root = dirname(fileURLToPath(import.meta.url)) + '/..';
 /**
  * 从 engines.dsh 推导徽章文本。
  *
- * 三种形态，按优先级：
- *   1. 闭区间上限 `<=X`：X 就是「支持的最高版本」，原样显示。这是首选写法——
- *      它把「实测到哪一版为止」说得最清楚，而 `<0.3.0-0` 这种只看主次版本。
- *   2. 开区间上限 `<X.Y.Z`：归约成该系列，`<0.3.0-0` -> `0.2.x`。
+ * 四种形态，按优先级：
+ *   0. 排他上限带预发布标记 `<X.Y.Z-0`：这是「小于该版本的任何预发布」，等价于只支持上一系列，
+ *      归约成 `X.(Y-1).x`（`<0.3.0-0` -> `0.2.x`）。注意 `<0.3.0-0` 与 `<0.3.0` 语义不同：
+ *      前者拒绝 0.3.0-alpha.1，后者放行它，因此不能合并成同一条规则。
+ *   1. 闭区间上限 `<=X`：X 就是「支持的最高版本」，原样显示。
+ *   2. 开区间上限 `<X.Y.Z`（不带预发布标记）：放行该版本的整个预发布线，在正式版前停住。
+ *      显示成 `<X.Y.Z`，比归约成 `X.(Y-1).x` 更准确——后者会让人以为当前 alpha 不被支持。
  *   3. 无上限：如实写明从哪个版本起，`>=0.2.2-rc.1` -> `0.2.2-rc.1+`。
  */
 export function badgeText(enginesDsh) {
@@ -32,23 +35,30 @@ export function badgeText(enginesDsh) {
   // 1. `<=0.2.3-alpha.4` 这类闭区间：直接就是最能说明问题的那个版本号
   const inclusive = enginesDsh.match(/<=\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/);
   if (inclusive) return inclusive[1];
-  // 2. 取排他上限：`<0.3.0-0` 这类
-  const upper = enginesDsh.match(/<(\d+)\.(\d+)\./);
+  // 2. 排他上限。带 `-0` 的后缀表示「该版本的任何预发布都不算」，只支持上一系列。
+  const upper = enginesDsh.match(/<(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?/);
   if (upper) {
-    const major = Number(upper[1]);
-    const minor = Number(upper[2]);
-    // `<0.3.0-0` 表示「小于 0.3」，即 0.2 系列
-    const shownMinor = minor > 0 ? minor - 1 : 0;
-    return `${major}.${shownMinor}.x`;
+    const [, major, minor, patch, suffix] = upper;
+    if (suffix === '-0') {
+      // `<0.3.0-0` 表示「小于 0.3 的任何预发布」，即 0.2 系列
+      const shownMinor = Number(minor) > 0 ? Number(minor) - 1 : 0;
+      return `${major}.${shownMinor}.x`;
+    }
+    // 不带预发布标记：放行该版本的预发布线，如实显示开区间上限
+    return `<${major}.${minor}.${patch}`;
   }
   // 3. 没有上限：如实写明从哪个版本起
   const lower = enginesDsh.match(/>=?(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)/);
   return lower ? `${lower[1]}+` : null;
 }
 
-/** shields.io 的 badge 路径段要求把 `-` 写成 `--`，`_` 写成 `__`。 */
+/** shields.io 的 badge 路径段要求把 `-` 写成 `--`，`_` 写成 `__`；`<`/`>` 必须百分号编码。 */
 function escapeBadge(text) {
-  return text.replace(/-/g, '--').replace(/_/g, '__');
+  return text
+    .replace(/-/g, '--')
+    .replace(/_/g, '__')
+    .replace(/</g, '%3C')
+    .replace(/>/g, '%3E');
 }
 
 const BADGE_RE = /\[!\[DSH\]\(https:\/\/img\.shields\.io\/badge\/DSH-[^)]*\)\]\(https:\/\/github\.com\/deepseek-ai\/deepseek-harness\)/g;

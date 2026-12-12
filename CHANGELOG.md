@@ -6,6 +6,49 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **对齐 DSH 0.3.0-alpha.1 宿主基线**：`devDependencies` 的 `@deepseek-ai/*` 全家族由
+  `0.2.3-alpha.4` 升到 `0.3.0-alpha.1`（含 `dsh-settings`、`dsh-client-store`、
+  `dsh-client-ui-slots` 等）；`@deepseek-ai/cordis` 由 `4.2.0-alpha.3` 升到 `4.2.0-alpha.4`；
+  `@deepseek-ai/schemastery` 由 `~3.20.0` 升到 `~3.20.0-alpha.4`。补入
+  `@deepseek-ai/dsh-client-ui-input-trigger` 的 devDependency：`dsh.client.inject` 早已声明它，
+  devDep 一直缺失，本地改动那段猴补逻辑时无法类型检查。
+- **`engines.dsh` 上界由 `<0.3.0-0` 改为 `<0.3.0`**：这是「精确的最高支持版本」的正确写法。
+  宿主闸门是 `semver.satisfies(v, range, { includePrerelease: true })`，预发布比较里
+  `0.3.0-0` 小于 `0.3.0-alpha.1`，写成 `-0` 会把当前版本判为不兼容、整包被静默跳过。
+  `<0.3.0` 放行 0.3.0 的整个预发布线（alpha、rc），在正式版前停住。
+- **`@deepseek-ai/cordis` peer 由 `>=4.1.0-0 <5.0.0-0` 改为 `^4.2.0-alpha.4`**：cordis 4.1 到 4.2
+  删除了字符串属性 `ctx.root`（改为 `Symbol.for('cordis.root')`），因此 peer 必须同代。
+  其余 `@deepseek-ai/dsh-*` peer 的下界 `>=0.2.2-rc.1` 是「宿主代下界」，保持不动。
+- **README 徽章改按开区间上限显示 `<0.3.0`**：`scripts/update-badges.mjs` 原先无法区分
+  `<0.3.0-0` 与 `<0.3.0`，两者都归约成 `0.2.x`，会让读者以为 0.3.0 预发布不被支持。
+  同时把 `<` 做 URL 编码（`%3C`），徽章在 shields.io 上才可渲染。
+
+### Added
+
+- **`test/upgrade-contract.test.ts`**：把版本基线与模块表钉成可执行断言。
+  U1 用宿主同款 `includePrerelease` 判定引擎区间（含两个反例守卫），U2 校验 dsh 家族同代，
+  U3 校验 cordis peer 与 devDep 同代，U4 校验 client 值导入全在 `inject` 内声明，
+  U5 校验徽章推导规则与两个 README 的实际内容。已做可失败检验：改回旧值 U1/U2/U3 立即变红。
+
+### Changed
+
+- **文档去精确测试计数**：`CLAUDE.md` 门禁序列、`CONTRIBUTING.md` 门禁 2、`docs/compatibility.md`
+  的升级核验清单、`docs/history-picker-plan.md` 的阶段验证，都把「N 项」改成定性表述。
+  计数每加一条用例就漂移，写进当前基线必然变成过时的假信息。带版本号的历史条目
+  （v2.6.2 / v2.7.0 等发布快照里的计数）保留，那是史书。
+
+### Docs
+
+- `CLAUDE.md` 的宿主硬契约表基线由 `0.2.1-rc.4` 改为 `0.3.0-alpha.1`，并补入
+  「cordis root 符号化」一行；`engines.dsh` 的文本值与 `package.json` 同值。
+
+### Fixed
+
+- **`npm test` 的门禁顺序在 CI 里失真**（上一轮已修，此处备案）：CI 原先在 typecheck 之前
+  没有 build，而 `test/client-manifest.test.ts` 读的是 `lib/client.js` 产物。现在 CI 先 build。
+
 ## [2.8.6] - 2026-12-06
 
 ### Changed
