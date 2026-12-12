@@ -121,7 +121,7 @@
 
 - 新增 `history-model.ts`：`matchesOf`（最新优先、重复折叠为最新、空 query 返回全部）、`nextIndex`（环绕）、`isDoubleEscape`（边界 799/800/801）。
 - 新增 `test/history-model.test.ts`；同步补 `test/prefs-model.test.ts` 的 `historyGesture` 用例。
-- 验证：`node --experimental-strip-types --test test/*.test.ts` 全绿（现有 12 项 + 新增）。
+- 验证：`node --experimental-strip-types --test test/*.test.ts` 全绿（既有用例 + 新增用例）。
 
 ### 阶段 2：列表浮层
 

@@ -61,7 +61,7 @@ service.sessionOf = (scope) => {
 
 ## 四、升级宿主后的核验清单
 
-1. `npm test` —— 102 项（含 `host-context.test.ts` 的 4 项真实 Context 断言）
+1. `npm test` —— 脱机单测全绿（含 `host-context.test.ts` 的真实 Context 断言）
 2. 真启动 web profile，确认无 `skipping profile bundle` / `disabling plugin`
 3. **手动验收三条 DOM 路径**（Node 侧测试覆盖不到）：
    - 草稿里插一个文件引用 chip → 按 Enter → 历史里那条**不应**带 `/reference` 前缀
