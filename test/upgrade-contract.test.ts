@@ -120,8 +120,8 @@ test('U5 README 徽章对当前区间显示「放行 0.3 预发布线」而不�
   const { badgeText } = (await import(`file://${script}`)) as {
     badgeText: (range: string | undefined) => string | null
   }
-  assert.equal(badgeText(pkg.engines.dsh), '<0.3.0',
-    '当前区间放行 0.3.0 的预发布线，徽章必须如实显示开区间上限')
+  assert.equal(badgeText(pkg.engines.dsh), '0.3.x',
+    '当前区间放行 0.3.0 的预发布线，徽章归约成 0.3.x，与其余四个仓库同一口径')
   assert.equal(badgeText('>=0.2.2-rc.1 <0.3.0-0'), '0.2.x',
     '带 -0 的后缀只支持上一系列，必须归约成 0.2.x')
   assert.equal(badgeText('>=0.2.2-rc.1 <=0.2.3-alpha.4'), '0.2.3-alpha.4',
@@ -131,6 +131,6 @@ test('U5 README 徽章对当前区间显示「放行 0.3 预发布线」而不�
   // 两个 README 的徽章必须已经按上式更新过，否则脚本与文档已经漂移。
   for (const file of ['README.md', 'README.zh.md']) {
     const readme = fs.readFileSync(path.join(rootDir, file), 'utf-8')
-    assert.ok(readme.includes('badge/DSH-%3C0.3.0'), `${file} 的徽章必须显示 <0.3.0`)
+    assert.ok(readme.includes('badge/DSH-0.3.x'), `${file} 的徽章必须显示 0.3.x`)
   }
 })

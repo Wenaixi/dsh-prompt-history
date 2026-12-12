@@ -26,8 +26,9 @@ const root = dirname(fileURLToPath(import.meta.url)) + '/..';
  *      归约成 `X.(Y-1).x`（`<0.3.0-0` -> `0.2.x`）。注意 `<0.3.0-0` 与 `<0.3.0` 语义不同：
  *      前者拒绝 0.3.0-alpha.1，后者放行它，因此不能合并成同一条规则。
  *   1. 闭区间上限 `<=X`：X 就是「支持的最高版本」，原样显示。
- *   2. 开区间上限 `<X.Y.Z`（不带预发布标记）：放行该版本的整个预发布线，在正式版前停住。
- *      显示成 `<X.Y.Z`，比归约成 `X.(Y-1).x` 更准确——后者会让人以为当前 alpha 不被支持。
+ *   2. 开区间上限 `<X.Y.Z`（不带预发布标记）：归约成该系列 `X.Y.x`。
+ *      `<0.3.0` 放行的是整条 0.3.0 预发布线（alpha、rc 都通过），所以对外显示 `0.3.x`，
+ *      五个仓库统一这个口径，避免读者在不同 README 上看到相互矛盾的承诺。
  *   3. 无上限：如实写明从哪个版本起，`>=0.2.2-rc.1` -> `0.2.2-rc.1+`。
  */
 export function badgeText(enginesDsh) {
@@ -38,14 +39,14 @@ export function badgeText(enginesDsh) {
   // 2. 排他上限。带 `-0` 的后缀表示「该版本的任何预发布都不算」，只支持上一系列。
   const upper = enginesDsh.match(/<(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?/);
   if (upper) {
-    const [, major, minor, patch, suffix] = upper;
+    const [, major, minor, _patch, suffix] = upper;
     if (suffix === '-0') {
       // `<0.3.0-0` 表示「小于 0.3 的任何预发布」，即 0.2 系列
       const shownMinor = Number(minor) > 0 ? Number(minor) - 1 : 0;
       return `${major}.${shownMinor}.x`;
     }
-    // 不带预发布标记：放行该版本的预发布线，如实显示开区间上限
-    return `<${major}.${minor}.${patch}`;
+    // 不带预发布标记：放行该版本的预发布线，归约成该系列
+    return `${major}.${minor}.x`;
   }
   // 3. 没有上限：如实写明从哪个版本起
   const lower = enginesDsh.match(/>=?(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)/);
