@@ -37,7 +37,7 @@
   },
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.2-rc.1 <=0.2.3-alpha.4"
+    "dsh": ">=0.2.2-rc.1 <0.3.0"
   },
   "dsh": {
     "bundle": {
@@ -62,6 +62,7 @@
     "lib/index.js",
     "lib/client.js",
     "lib/types/**/*.d.ts",
+    "lib/types/**/*.js",
     "src",
     "cordis.patch.yml",
     "CHANGELOG.md",
@@ -73,7 +74,7 @@
   ],
   "license": "MIT",
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.1.0",
+    "@deepseek-ai/cordis": "^4.2.0-alpha.4",
     "@deepseek-ai/dsh-client-locale": ">=0.2.2-rc.1",
     "@deepseek-ai/dsh-api-session-controller": ">=0.2.2-rc.1",
     "@deepseek-ai/dsh-client-ui-session": ">=0.2.2-rc.1",
@@ -85,19 +86,20 @@
     "react-dom": "^18.2.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-api-session-controller": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-client-locale": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-client-store": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-client-ui-conversation": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-client-ui-plugin-manager": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-client-ui-renderer": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-client-ui-session": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-client-ui-settings": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-settings": "0.2.2-rc.1",
-    "@deepseek-ai/schemastery": "~3.19.0",
+    "@deepseek-ai/cordis": "4.2.0-alpha.4",
+    "@deepseek-ai/dsh-api-session-controller": "0.3.0-alpha.1",
+    "@deepseek-ai/dsh-client-locale": "0.3.0-alpha.1",
+    "@deepseek-ai/dsh-client-store": "0.3.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-conversation": "0.3.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-input-trigger": "0.3.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-plugin-manager": "0.3.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-session": "0.3.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-settings": "0.3.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-alpha.1",
+    "@deepseek-ai/dsh-settings": "0.3.0-alpha.1",
+    "@deepseek-ai/schemastery": "~3.20.0-alpha.4",
     "@types/react": "~18.3.1",
     "@types/react-dom": "~18.3.0",
     "react": "^18.2.0",
@@ -108,8 +110,8 @@
   },
   "scripts": {
     "test": "node --experimental-strip-types --test test/*.test.ts",
-    "build": "tsc -p tsconfig.build.json && tsdown",
-    "prepare": "pnpm build",
+    "build": "tsc -p tsconfig.build.json && tsdown && node scripts/fix-dts-ext.mjs",
+    "prepare": "npm run build",
     "typecheck": "tsc --noEmit",
     "bundle": "tsdown",
     "watch": "tsdown --watch"

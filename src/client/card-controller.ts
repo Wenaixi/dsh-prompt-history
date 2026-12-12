@@ -11,8 +11,8 @@ import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
   DEFAULT_PREFS, draftDiffOps, normalizePrefs, planLegacyMigration,
-  analyzeConfigHealth, extractValidConfig, generateHealingOps, safeParseAndExtract,
-  type PluginPrefs, type PrefOp, type PrefField, type ConfigHealthReport,
+  extractValidConfig, generateHealingOps,
+  type PluginPrefs, type PrefOp, type PrefField,
 } from './prefs.ts'
 
 /** 旧版浏览器配置载荷的键，只用于一次性迁移读取。 */
@@ -40,8 +40,9 @@ export interface PrefsCardSnapshot {
   migrated: boolean
   /** 宿主当前偏好值；写失败回滚后即为回落值。 */
   values: PluginPrefs
-  /** 当前宿主配置的健康度诊断报告。 */
-  health: ConfigHealthReport
+  /** 当前宿主配置的健康度诊断报告。
+   *
+   * 已移除：界面从未读取该字段，横幅只由 failed 驱动，整条诊断链是死数据。 */
   /** 是否正在执行自愈与重新生成。 */
   healing: boolean
 }
@@ -54,8 +55,6 @@ export interface SettingsCardFace {
   edit: <F extends PrefField>(field: F, next: PluginPrefs[F]) => void
   resetAll: () => void
   healAndRegenerate: () => Promise<boolean>
-  exportConfigJson: () => string
-  importAndHeal: (text: string) => Promise<boolean>
 }
 
 /** 最小快照源：getSnapshot/subscribe 满足插槽 hooks 契约，set 用于发布新快照。 */
@@ -90,7 +89,6 @@ export class SettingsCardController {
   private readonly store = createObservable<PrefsCardSnapshot>({
     available: false, writable: false, failed: false, migrated: false,
     values: { ...DEFAULT_PREFS },
-    health: { status: 'healthy', missingKeys: [], unknownKeys: [], invalidKeys: [], isComplete: true, summary: '' },
     healing: false,
   })
   private failed = false
@@ -117,8 +115,6 @@ export class SettingsCardController {
       edit: (field, next) => this.edit(field, next),
       resetAll: () => this.resetAll(),
       healAndRegenerate: () => this.healAndRegenerate(),
-      exportConfigJson: () => this.exportConfigJson(),
-      importAndHeal: (text) => this.importAndHeal(text),
     }
   }
 
@@ -160,41 +156,6 @@ export class SettingsCardController {
     const snapshot = this.scope.getSnapshot()
     const extracted = extractValidConfig(snapshot.value)
     const ops = generateHealingOps(snapshot.user, extracted.prefs)
-
-    const generation = this.generation
-    let accepted = false
-    try {
-      accepted = await this.scope.mutate(ops)
-    } catch {
-      if (generation !== this.generation) return false
-      this.failed = true
-      this.healing = false
-      this.publish()
-      return false
-    }
-
-    if (generation !== this.generation) return false
-    this.failed = !accepted
-    this.healing = false
-    this.publish()
-    return accepted
-  }
-
-  /** 导出当前生效配置的格式化 JSON 文本。 */
-  exportConfigJson(): string {
-    return JSON.stringify(currentPrefsOf(this.scope), null, 2)
-  }
-
-  /** 从任意输入的文本或 JSON 中提取有效配置并立即自愈生效。 */
-  async importAndHeal(text: string): Promise<boolean> {
-    if (!this.writableNow() || this.healing) return false
-    const parsed = safeParseAndExtract(text)
-    this.healing = true
-    this.failed = false
-    this.publish()
-
-    const snapshot = this.scope.getSnapshot()
-    const ops = generateHealingOps(snapshot.user, parsed.result.prefs)
 
     const generation = this.generation
     let accepted = false
@@ -262,14 +223,12 @@ export class SettingsCardController {
 
   private projection(): PrefsCardSnapshot {
     const snapshot = this.scope.getSnapshot()
-    const health = analyzeConfigHealth(snapshot.value, snapshot.user)
     return {
       available: snapshot.status === 'ready',
       writable: snapshot.writable,
       failed: this.failed,
       migrated: this.migrated,
       values: currentPrefsOf(this.scope),
-      health,
       healing: this.healing,
     }
   }

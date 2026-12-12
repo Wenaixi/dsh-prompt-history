@@ -885,3 +885,81 @@ test('updateConfig 关掉 globalHistory 时把会话键已有记录并入，不�
   // 关掉跨会话记忆后全局键必须被清空，否则下次再打开会读到上一轮的残留。
   assert.deepEqual([...storage.records], [], '关→关后全局键应已清空')
 })
+
+test('26. S1 跨会话 seq 串台：globalHistory 下不同会话的同 seq 记录必须都保留', () => {
+  const storage = new MockStorage()
+  const engine = new PromptHistoryEngine(
+    { ...baseConfig, globalHistory: true, ignoreLeadingSpace: false },
+    storage,
+    new MockClock(),
+  )
+  // 宿主 seq 是「单个会话日志的偏移量」：两个会话各自从 1 起算。
+  engine.switchSession('sess-A')
+  engine.supplementMessages([{ seq: 1, text: 'A prompt', time: 1000 }])
+  engine.switchSession('sess-B')
+  engine.supplementMessages([{ seq: 1, text: 'B prompt', time: 9000 }])
+
+  const texts = engine.getHistory().map((r) => r.text)
+  assert.equal(texts.length, 2, 'A 的 seq=1 不得把 B 的 seq=1 当重复吞掉')
+  assert.ok(texts.includes('A prompt'))
+  assert.ok(texts.includes('B prompt'))
+})
+
+test('27. S2-4 乐观 draft 与 trim 回声融合：同一提示词不得留下带换行的一条', () => {
+  const clock = new MockClock()
+  const engine = new PromptHistoryEngine(
+    { ...baseConfig, globalHistory: false, ignoreLeadingSpace: false },
+    new MockStorage(),
+    clock,
+  )
+  engine.switchSession('sess-trim')
+  // 键盘 Enter 乐观入库：原始草稿带尾随换行
+  engine.recordPrompt('fix the bug\n')
+  clock.advance(300)
+  // 宿主回声：nodes.ts 已 trim，且带真实 seq
+  engine.supplementMessages([{ seq: 7, text: 'fix the bug', time: clock.wallClockNow() }])
+
+  const rows = engine.getHistory()
+  assert.equal(rows.length, 1, '带换行与不带换行不能并存')
+  assert.equal(rows[0]?.text, 'fix the bug')
+  assert.equal(rows[0]?.seq, 7, '回声必须把 seq 补到乐观条目上')
+})
+
+test('28. S2-3 historyEnabled 关→开：关闭期间绑定过会话后重开必须重新载入', () => {
+  const storage = new MockStorage()
+  storage.save([{ text: 'p1', time: 100 }, { text: 'p2', time: 200 }], 'sess-toggle')
+  const engine = new PromptHistoryEngine(
+    { ...baseConfig, historyEnabled: false },
+    storage,
+    new MockClock(),
+  )
+  engine.switchSession('sess-toggle')
+  assert.deepEqual(engine.getHistory(), [], '关闭态绑定应清空历史环')
+
+  engine.updateConfig({ historyEnabled: true })
+  assert.deepEqual(
+    engine.getHistory().map((r) => r.text),
+    ['p1', 'p2'],
+    '重新打开必须从会话键读回历史',
+  )
+})
+
+test('29. S2-6 globalHistory 翻转早于会话绑定：绑定后必须读出全局键', () => {
+  const storage = new MockStorage()
+  storage.save([{ text: 'global record 1', time: 100 }])
+  const engine = new PromptHistoryEngine(
+    { ...baseConfig, globalHistory: false },
+    storage,
+    new MockClock(),
+  )
+  // 翻转发生在 currentSessionId === null 时
+  engine.updateConfig({ globalHistory: true })
+  engine.switchSession('sess-late')
+
+  assert.deepEqual(
+    engine.getHistory().map((r) => r.text),
+    ['global record 1'],
+    'global 分支必须真的读盘，不能只设 currentSessionId',
+  )
+})
+

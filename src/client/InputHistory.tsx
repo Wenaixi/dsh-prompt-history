@@ -12,7 +12,7 @@ import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { getPrefs, subscribePrefs } from './prefs.ts'
 import {
-  flashCopied, hideSelectionToolbar, showSelectionToolbar,
+  disposeFeedback, flashCopied, hideSelectionToolbar, showSelectionToolbar,
 } from './feedback.ts'
 import {
   HistoryOverlayController,
@@ -34,6 +34,20 @@ export type InputHistoryProps = PropsRuntime<'conversation.input.right'>
 
 /** Suggestions menu query selector: wait for trigger menu before taking Up/Down keys. */
 const OPEN_MENU = '[role="listbox"], [data-trigger-menu]'
+
+/**
+ * 宿主 input 相位里「正在提交」的那几个。
+ *
+ * 宿主契约（dsh-client-ui-conversation 的 input.d.ts）是五相位：
+ * plain | adjudicating | claimed | submitting | sending。
+ * `sending` 是普通消息（非 `/` 开头）在 onEnter 里的唯一跃迁，也就是
+ * 鼠标点发送按钮时唯一能观察到的相位。漏掉它有两个后果：
+ *   1. 提交期的 ↑/↓ 不被抑制，历史草稿会顶着正在发送的内容回填；
+ *   2. `setDraft` 在宿主侧没有相位守卫（frozen() 只管 insertText 与附件），
+ *      所以插件此时写入是真的改用户文档，sending 收尾还会走 commit-draft。
+ * 统一成这一处常量，避免三个判定点再次各写各的。
+ */
+export const BUSY_PHASES: ReadonlySet<string> = new Set(['adjudicating', 'submitting', 'sending'])
 
 /** DSH 0.2.0-rc.2 现代 Chat 视图快照契约。 */
 interface ChatSnapshot {
@@ -194,7 +208,7 @@ function useRightClickPaste(liveRef: React.RefObject<LiveEditorContext>): void {
       if (host === null) return
       const live = liveRef.current
       if (live === null) return
-      if (live.phase === 'adjudicating' || live.phase === 'submitting' || live.removed) return
+      if (BUSY_PHASES.has(live.phase) || live.removed) return
       e.preventDefault()
       e.stopPropagation()
       pasteInto(host)
@@ -232,7 +246,7 @@ function usePromptHistoryHotkeys(params: {
 
       const live = liveRef.current
       if (live === null) return
-      if (live.phase === 'adjudicating' || live.phase === 'submitting' || live.removed) return
+      if (BUSY_PHASES.has(live.phase) || live.removed) return
 
       const host = editorHost()
       const isFirst = host !== null ? isCaretOnFirstLine(host, live.draft) : true
@@ -330,14 +344,12 @@ export function InputHistory(props: InputHistoryProps): null {
   }
   const engine = engineRef.current
 
-  // 提交态跃迁监听：当 phase 变为 submitting/adjudicating 时，全渠道捕获用户提交（涵盖鼠标点击发送按钮）
+  // 提交态跃迁监听：phase 进入任一 BUSY_PHASES 时，全渠道捕获用户提交（涵盖鼠标点击发送按钮）。
+  // 鼠标点发送没有 keydown，普通消息只产生 `sending`，所以漏掉它等于鼠标路径完全不入库。
   const prevPhaseRef = useRef(phase)
   useEffect(() => {
     const prev = prevPhaseRef.current
-    const isNowSubmitting =
-      (phase === 'submitting' || phase === 'adjudicating') &&
-      prev !== 'submitting' &&
-      prev !== 'adjudicating'
+    const isNowSubmitting = BUSY_PHASES.has(phase) && !BUSY_PHASES.has(prev)
 
     if (isNowSubmitting) {
       const text = lastNonEmptyDraftRef.current
@@ -413,10 +425,11 @@ export function InputHistory(props: InputHistoryProps): null {
     renderSnapshotRef.current = renderSnapshot
   }, [renderSnapshot])
 
-  // 组件卸载时释放浮层资源
+  // 组件卸载时释放浮层资源与 feedback 的模块级单例（含懒注入的 toolbar 样式）。
   useEffect(() => {
     return () => {
       overlay.destroy()
+      disposeFeedback()
     }
   }, [overlay])
 

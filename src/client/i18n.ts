@@ -14,6 +14,11 @@ export function setTranslator(fn: TranslateNS<'dsh-prompt-history'>): void {
   translator = fn
 }
 
+/** Drop the installed translator (called from the apply() disposer). */
+export function clearTranslator(): void {
+  translator = undefined
+}
+
 /** Translate one plugin key using the active locale. */
 export function T(key: PromptHistoryKey): string {
   if (translator !== undefined) {

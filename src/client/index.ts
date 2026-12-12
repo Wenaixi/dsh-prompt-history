@@ -18,7 +18,7 @@ import { InputHistory } from './InputHistory.tsx'
 import { SettingsCardSlot } from './SettingsCard.tsx'
 import { SettingsCardController } from './card-controller.ts'
 import { NS, en, zh } from './locales.ts'
-import { setTranslator } from './i18n.ts'
+import { clearTranslator, setTranslator } from './i18n.ts'
 import { bindHostForm } from './prefs.ts'
 import { hasInlineSlash } from './claim-guard.ts'
 
@@ -80,8 +80,14 @@ export function apply(ctx: ClientContext): void {
     return () => { style.remove() }
   }, 'dsh-prompt-history: settings styles')
 
-  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-prompt-history: dictionaries')
-  setTranslator(ctx.locale.bind(NS))
+  ctx.effect(() => {
+    const off = ctx.locale.register(NS, { zh, en })
+    setTranslator(ctx.locale.bind(NS))
+    return () => {
+      clearTranslator()
+      off()
+    }
+  }, 'dsh-prompt-history: dictionaries')
   ctx.effect(() => ctx.slots.inject('conversation.input.right', () => ctx.slots.register(
     { name: 'conversation.input.right', id: 'dsh-prompt-history' },
     InputHistory,
@@ -95,14 +101,22 @@ export function apply(ctx: ClientContext): void {
     ctx.effect(() => forms.whileServed([HOST_NS], () => {
       const form = forms.get<Record<string, unknown>>(HOST_NS)
       // 功能组件与设置卡共享同一份宿主快照，写入即时反映到输入行为。
-      ctx.effect(() => bindHostForm(form), 'dsh-prompt-history: host preferences')
+      const unbind = bindHostForm(form)
       // 设置卡没有保存按钮：操作即写，写入由宿主 ConfigForm 排队与做 revision 栅栏。
       const controller = new SettingsCardController(form)
-      ctx.effect(() => () => controller.dispose(), 'dsh-prompt-history: config card controller')
-      return ctx.slots.register(
+      const unregister = ctx.slots.register(
         { name: 'plugins.bundle.config', key: PKG, locale: NS, inject: () => controller.inject() },
         SettingsCardSlot,
       )
+      // 必须返回组合 disposer，而不是把内层资源挂到 ctx.effect 上。
+      // 宿主 whileServed 的实现是「命名空间消失→再出现就重调 register」，每次重入
+      // 都会再进一次本回调；若内层用 ctx.effect，这些 effect 会一直累积在插件
+      // fiber 上，旧 controller 与旧订阅永不回收（热重载 3 轮就多 3 份）。
+      return () => {
+        unregister()
+        controller.dispose()
+        unbind()
+      }
     }), 'dsh-prompt-history: plugin config card')
   })
 
