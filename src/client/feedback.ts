@@ -46,6 +46,19 @@ export function flashCopied(rect?: DOMRect | null, text?: string): void {
 const BAR_CLASS = 'dsh-ph-toolbar'
 let bar: HTMLDivElement | null = null
 
+/**
+ * 移除模块级注入的 <style> 与工具栏单例。
+ *
+ * 这段样式是懒加载注入的（第一次选中文本才出现），早先只 append 从不移除，
+ * 于是插件卸载/热重载后 head 里会一直留着一个 dsh-ph-toolbar 样式节点。
+ * 由组件卸载时的 effect 调用，让注入与回收成对。
+ */
+export function disposeFeedback(): void {
+  hideSelectionToolbar()
+  const tag = document.querySelector('style[data-plugin-css="dsh-ph-toolbar"]')
+  if (tag !== null) tag.remove()
+}
+
 function ensureToolbarStyle(): void {
   if (document.querySelector('style[data-plugin-css="dsh-ph-toolbar"]') !== null) return
   const tag = document.createElement('style')

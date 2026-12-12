@@ -152,13 +152,20 @@ export class HistoryOverlayController {
 
     list.replaceChildren()
     const rows = view.texts.slice(0, HISTORY_MAX_ROWS)
+    // 引擎的高亮下标来自「命中全集」（End 会给出 total - 1），而这里只渲染
+    // 前 HISTORY_MAX_ROWS 行。全量命中超过该上限时，未夹取的下标会指向一个
+    // 根本没渲染的 id：aria-activedescendant 悬空、宽屏预览空白、scrollIntoView
+    // 拿到 null 而不滚动。把下标夹回可见范围，五个使用点共用同一个值。
+    const highlight = rows.length === 0
+      ? -1
+      : Math.max(0, Math.min(view.highlight, rows.length - 1))
     rows.forEach((text, i) => {
       const row = document.createElement('button')
       row.type = 'button'
       row.id = `${HISTORY_CLASS}-row-${i}`
       row.setAttribute('role', 'option')
-      row.setAttribute('aria-selected', i === view.highlight ? 'true' : 'false')
-      row.style.cssText = ROW_CSS + (i === view.highlight ? ROW_ACTIVE_CSS : '')
+      row.setAttribute('aria-selected', i === highlight ? 'true' : 'false')
+      row.style.cssText = ROW_CSS + (i === highlight ? ROW_ACTIVE_CSS : '')
       row.title = text
       const age = view.ages[i]
       if (age !== null && age !== undefined && age !== '') {
@@ -175,8 +182,8 @@ export class HistoryOverlayController {
       list.appendChild(row)
     })
 
-    if (view.highlight >= 0) {
-      el.setAttribute('aria-activedescendant', `${HISTORY_CLASS}-row-${view.highlight}`)
+    if (highlight >= 0) {
+      el.setAttribute('aria-activedescendant', `${HISTORY_CLASS}-row-${highlight}`)
     } else {
       el.removeAttribute('aria-activedescendant')
     }
@@ -189,8 +196,8 @@ export class HistoryOverlayController {
     const isWide = typeof window !== 'undefined' ? window.innerWidth >= WIDE_MIN_PX : false
     preview.style.display = isWide ? 'block' : 'none'
     preview.replaceChildren()
-    if (view.highlight >= 0 && view.highlight < rows.length) {
-      const text = rows[view.highlight] ?? ''
+    if (highlight >= 0) {
+      const text = rows[highlight] ?? ''
       const { lines, moreCount } = formatPreview(text, PREVIEW_ROWS)
       preview.textContent = lines.join('\n')
       if (moreCount > 0) {
@@ -200,7 +207,7 @@ export class HistoryOverlayController {
 
     this.reposition()
     // 高亮项滚进可视区，但不抢焦点。
-    const active = list.querySelector(`#${HISTORY_CLASS}-row-${view.highlight}`)
+    const active = list.querySelector(`#${HISTORY_CLASS}-row-${highlight}`)
     if (active instanceof HTMLElement) active.scrollIntoView({ block: 'nearest' })
   }
 

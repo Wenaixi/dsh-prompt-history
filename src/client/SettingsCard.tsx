@@ -18,8 +18,6 @@ export type SettingsCardProps = PropsRuntime<'plugins.bundle.config'>
     readonly edit: <F extends keyof PluginPrefs>(field: F, next: PluginPrefs[F]) => void
     readonly resetAll: () => void
     readonly healAndRegenerate: () => Promise<boolean>
-    readonly exportConfigJson: () => string
-    readonly importAndHeal: (text: string) => Promise<boolean>
   }
 
 /** 复制方式的三个候选值，按「什么都不做 → 手动 → 自动」排列。 */

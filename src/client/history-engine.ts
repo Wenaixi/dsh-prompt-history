@@ -190,10 +190,31 @@ export class PromptHistoryEngine {
 
     // 初始化时若开启跨会话记忆，从存储载入历史并裁剪
     if (this.config.historyEnabled && this.config.globalHistory) {
-      const loaded = this.storage.load()
-      const cap = this.config.maxHistoryItems
-      this.history = loaded.slice(-cap)
+      this.hydrate()
     }
+  }
+
+  /**
+   * 从存储重新载入当前作用域的历史环（唯一读入口）。
+   *
+   * 历史环该读哪一份存储，只取决于「此刻的配置真值」，而不再取决于
+   * 「刚刚发生了哪一次配置翻转」或「是哪个入口触发的」。早先三个读入口
+   * 各写一套读盘逻辑，于是留下两处静默失效：
+   *   - updateConfig 里 historyEnabled 关→开没有任何载入分支，历史环空着；
+   *   - switchSession 的 global 分支只设 id 不读盘，先翻转再绑定就永远空。
+   */
+  private hydrate(): void {
+    const cap = this.config.maxHistoryItems
+    if (this.config.globalHistory) {
+      this.history = [...this.storage.load()].slice(-cap)
+    } else if (this.currentSessionId !== null) {
+      const loaded = [...this.storage.load(this.currentSessionId)].slice(-cap)
+      this.sessionHistories.set(this.currentSessionId, loaded)
+      this.history = loaded
+    } else {
+      this.history = []
+    }
+    this.sortAndClamp()
   }
 
   /** 获取当前运行模式 */
@@ -211,6 +232,7 @@ export class PromptHistoryEngine {
   /** 动态更新配置（处理运行时容量缩容、开关变更） */
   public updateConfig(patch: Partial<PromptHistoryConfig>): void {
     const prevGlobal = this.config.globalHistory
+    const prevEnabled = this.config.historyEnabled
     this.config = { ...this.config, ...patch }
     const nextCap = this.config.maxHistoryItems
     const nextGlobal = this.config.globalHistory
@@ -235,6 +257,19 @@ export class PromptHistoryEngine {
       return
     }
 
+    // historyEnabled 关 → 开：关闭期间绑定过会话时历史环已被清空，而三个读入口
+    // 全带 historyEnabled 前置，同一会话也不会再次 switchSession，于是没有任何
+    // 路径会把它读回来。统一走 hydrate() 补上。
+    if (prevEnabled !== this.config.historyEnabled) {
+      if (this.config.historyEnabled) {
+        this.hydrate()
+        if (this.history.length > 0) this.persistCurrent()
+      } else {
+        this.history = []
+      }
+      return
+    }
+
     if (this.history.length > nextCap) {
       this.sortAndClamp()
       this.persistCurrent()
@@ -254,7 +289,10 @@ export class PromptHistoryEngine {
     const deduplicated: HistoryRecord[] = []
     for (const record of this.history) {
       const dupIdx = deduplicated.findIndex((d) => {
-        if (d.seq !== undefined && record.seq !== undefined && d.seq > 0 && record.seq > 0) {
+        // seq 是「单个会话事件日志」的偏移量（dsh-session/lib/types/session.d.ts:90
+        // 明写 always the log length，index.js:563 要求从 0 连续），每会话各自从 0 起。
+        // 跨会话（globalHistory）拿它当全局主键时，A 的 seq=1 会把 B 的 seq=1 吞掉。
+        if (!this.config.globalHistory && d.seq !== undefined && record.seq !== undefined && d.seq > 0 && record.seq > 0) {
           return d.seq === record.seq
         }
         if (d.text === record.text) {
@@ -307,7 +345,10 @@ export class PromptHistoryEngine {
     }
 
     if (this.config.globalHistory) {
+      // 全局环与具体会话无关，但必须真的读一次盘。早先这里只设 id 就返回，
+      // 于是「先翻转 globalHistory 再绑定会话」会让历史环永远空着。
       this.currentSessionId = sessionId
+      this.hydrate()
       return
     }
 
@@ -358,13 +399,16 @@ export class PromptHistoryEngine {
     if (this.config.ignoreLeadingSpace && text.startsWith(' ')) return
 
     const recordTime = typeof time === 'number' && time > 0 ? time : this.clock.wallClockNow()
+    // 入库一律写规范化后的 trimmed：宿主回声是 trim 过的（nodes.ts 的
+    // extractedText.trim()），写原始 draft（含尾随换行）会让同一条提示词
+    // 变成「带换行」与「不带换行」两条并存，回声永远对不上。
     const record: HistoryRecord = seq !== undefined
-      ? { text, time: recordTime, seq }
-      : { text, time: recordTime }
+      ? { text: trimmed, time: recordTime, seq }
+      : { text: trimmed, time: recordTime }
 
     // Claude Code 规范：连续相同提示词提交折叠去重（无论间隔多久只留最新一条）
     const last = this.history[this.history.length - 1]
-    if (last !== undefined && last.text === text) {
+    if (last !== undefined && last.text === trimmed) {
       if (recordTime > last.time || (seq !== undefined && last.seq === undefined)) {
         this.history[this.history.length - 1] = {
           ...last,
@@ -401,8 +445,11 @@ export class PromptHistoryEngine {
       // 传老形状对象时隐私守卫突然失灵。
       if (ignoreSpace && (msg.leadingSpace === true || msg.text.startsWith(' '))) continue
 
-      // 1. 优先按权威序号 seq 匹配（单会话中 seq > 0 是绝对唯一真源）
-      let existingIndex = msg.seq > 0 ? this.history.findIndex((h) => h.seq === msg.seq) : -1
+      // 1. 优先按权威序号 seq 匹配（单会话中 seq > 0 是绝对唯一真源）。
+      //    globalHistory 下 seq 仍是每会话独立的偏移量，不是全局主键，跳过该匹配。
+      let existingIndex = !this.config.globalHistory && msg.seq > 0
+        ? this.history.findIndex((h) => h.seq === msg.seq)
+        : -1
 
       // 2. 若未按 seq 命中，尝试与相同文本的已有记录对齐（处理本地乐观入库条目或同时间事件）
       if (existingIndex === -1) {
