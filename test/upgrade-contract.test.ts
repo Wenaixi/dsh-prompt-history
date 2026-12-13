@@ -38,28 +38,37 @@ function loadSemver(): { satisfies: (v: string, r: string, o?: object) => boolea
   return req(path.join(storeDir, hit, 'node_modules', 'semver')) as never
 }
 
-test('U1 engines.dsh 放行 0.3.0 预发布线，并在 0.3.0 正式版前停住', () => {
+test('U1 engines.dsh 精确放行到 0.3.0-rc.1，并在 rc.2 之前停住', () => {
   const semver = loadSemver()
   const range = pkg.engines.dsh
-  assert.equal(range, '>=0.2.2-rc.1 <0.3.0', '引擎区间必须与本文档基线同值')
+  assert.equal(range, '>=0.2.2-rc.1 <=0.3.0-rc.1', '引擎区间必须与本文档基线同值')
 
   // 当前宿主实际版本必须通过，否则装上去就被跳过。
-  for (const v of ['0.3.0-alpha.1', '0.2.3-alpha.4', '0.2.2-rc.1']) {
+  for (const v of ['0.2.2-rc.1', '0.2.3-alpha.4', '0.3.0-alpha.1']) {
     assert.equal(semver.satisfies(v, range, HOST_OPTS), true, `${v} 必须判为兼容`)
   }
-  // 0.3.0 的后续预发布也要放行，否则宿主每发一个 alpha 都要改一次插件。
+  // 最高支持版本：当前宿主就是它，必须通过。
   assert.equal(semver.satisfies('0.3.0-rc.1', range, HOST_OPTS), true, '0.3.0-rc.1 必须判为兼容')
 
-  // 「精确的最高支持版本」：0.3.0 正式版及之后都不支持，必须在这里停住。
-  for (const v of ['0.3.0', '0.3.1', '1.0.0']) {
+  // 「精确的最高支持版本」：rc.1 之后的一切都必须在这里停住。
+  // rc.2 是本条门禁的关键判别点——宽松上界会放行它，所以它必须出现在拒绝名单里。
+  for (const v of ['0.3.0-rc.2', '0.3.0', '0.3.1-alpha.1', '0.4.0-alpha.1']) {
     assert.equal(semver.satisfies(v, range, HOST_OPTS), false, `${v} 必须判为不兼容`)
   }
 
-  // 反例守卫：曾用过的两种写法都会把 0.3.0-alpha.1 判为不兼容，必须保持不成立。
+  // 反例守卫：以下写法都曾用过或几乎用过，必须保持「对当前判定点给出错误答案」。
+  // 它们证明 U1 的合同不是空话——每种错写法都要在真实版本点上露出破绽。
   for (const wrong of ['>=0.2.2-rc.1 <0.3.0-0', '>=0.2.2-rc.1 <=0.2.3-alpha.4']) {
     assert.equal(semver.satisfies('0.3.0-alpha.1', wrong, HOST_OPTS), false,
       `${wrong} 本应拒绝 0.3.0-alpha.1，这条守卫用于确认反例仍然有效`)
   }
+  // 旧的宽松上界 `<0.3.0`：放行整条预发布线，会错误接受 rc.2。
+  // 这正是把上界收紧到 `<=0.3.0-rc.1` 的理由；一旦有人改回宽松写法，上面的拒绝名单立刻变红。
+  assert.equal(semver.satisfies('0.3.0-rc.2', '>=0.2.2-rc.1 <0.3.0', HOST_OPTS), true,
+    '<0.3.0 会错误接受 0.3.0-rc.2，U1 的精确上界必须把它拒掉')
+  // 裸版本号（无比较符）会被当成等值区间，连 alpha.1 都拒掉。
+  assert.equal(semver.satisfies('0.3.0-alpha.1', '>=0.2.2-rc.1 0.3.0-rc.1', HOST_OPTS), false,
+    '无比较符的裸版本号不能用作上界，它会连 alpha 线一起拒掉')
 })
 
 test('U2 devDependencies 的 dsh 家族与 cordis/schemastery 同一代', () => {
@@ -122,16 +131,21 @@ test('U4 client inject 覆盖全部构建期外部依赖', () => {
   assert.deepEqual(missing, [], `以下包被 client 源码引用但未在 dsh.client.inject 声明：${missing.join(', ')}`)
 })
 
-test('U5 README 徽章对当前区间显示「放行 0.3 预发布线」而不是 0.2.x', async () => {
+test('U5 README 徽章如实显示精确上界 0.3.0-rc.1 而不是 0.2.x', async () => {
   // 徽章由 scripts/update-badges.mjs 从 engines.dsh 推导，是给用户看的承诺。
-  // `<0.3.0-0` 与 `<0.3.0` 只差两个字符，语义却相反：前者拒绝 0.3.0-alpha.1。
-  // 因此归约规则必须能区分，不能把两者都压成 `0.2.x`。
+  // 上界有三种写法，语义各不相同，归约规则必须能区分，不能压成同一个标签：
+  //   `<0.3.0-0`  → 只支持上一系列，`0.2.x`
+  //   `<0.3.0`    → 放行整条预发布线（含 rc.2），`0.3.x`
+  //   `<=0.3.0-rc.1` → 精确停在 rc.1，如实显示 `0.3.0-rc.1`
   const script = path.join(rootDir, 'scripts', 'update-badges.mjs')
   const { badgeText } = (await import(`file://${script}`)) as {
     badgeText: (range: string | undefined) => string | null
   }
-  assert.equal(badgeText(pkg.engines.dsh), '0.3.x',
-    '当前区间放行 0.3.0 的预发布线，徽章归约成 0.3.x，与其余四个仓库同一口径')
+  assert.equal(badgeText(pkg.engines.dsh), '0.3.0-rc.1',
+    '精确上界必须原样显示：我们拒绝 rc.2，就不能对外承诺整条 0.3 线')
+  // 对照：宽松写法若被改回来，徽章会退回 0.3.x——标签与真实判定不一致，U1 会同时变红。
+  assert.equal(badgeText('>=0.2.2-rc.1 <0.3.0'), '0.3.x',
+    '宽松上界放行 rc.2，对外显示整条 0.3 线')
   assert.equal(badgeText('>=0.2.2-rc.1 <0.3.0-0'), '0.2.x',
     '带 -0 的后缀只支持上一系列，必须归约成 0.2.x')
   assert.equal(badgeText('>=0.2.2-rc.1 <=0.2.3-alpha.4'), '0.2.3-alpha.4',
@@ -139,8 +153,9 @@ test('U5 README 徽章对当前区间显示「放行 0.3 预发布线」而不�
   assert.equal(badgeText('>=0.2.2-rc.1'), '0.2.2-rc.1+', '无上限时如实写明下界')
 
   // 两个 README 的徽章必须已经按上式更新过，否则脚本与文档已经漂移。
+  // shields.io 把 `-` 转义成 `--`，所以路径段是 `DSH-0.3.0--rc.1`。
   for (const file of ['README.md', 'README.zh.md']) {
     const readme = fs.readFileSync(path.join(rootDir, file), 'utf-8')
-    assert.ok(readme.includes('badge/DSH-0.3.x'), `${file} 的徽章必须显示 0.3.x`)
+    assert.ok(readme.includes('badge/DSH-0.3.0--rc.1'), `${file} 的徽章必须显示精确上界 0.3.0-rc.1`)
   }
 })
