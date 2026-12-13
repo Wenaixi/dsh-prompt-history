@@ -43,7 +43,7 @@ function ToggleRow(props: {
   checked: boolean
   disabled: boolean
   onChange: (next: boolean) => void
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <div className="dsh-ph-row">
       <div className="dsh-ph-rowText">
@@ -143,7 +143,7 @@ function applyPresetTo(edit: <F extends keyof PluginPrefs>(field: F, next: Plugi
 }
 
 /** 一组设置：标题 + 若干行。行与行之间只用细分隔线。 */
-function Group(props: { title: string; hint?: string; children: React.ReactNode }): JSX.Element {
+function Group(props: { title: string; hint?: string; children: React.ReactNode }): React.JSX.Element {
   return (
     <section className="dsh-ph-group">
       <h3 className="dsh-ph-groupTitle">{props.title}</h3>
@@ -161,7 +161,7 @@ function ChoiceRow(props: {
   disabled: boolean
   options: readonly { value: string; label: string; hint: string }[]
   onChange: (next: string) => void
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <div className="dsh-ph-row dsh-ph-rowColumn">
       <div className="dsh-ph-rowText">
@@ -191,7 +191,7 @@ function ChoiceRow(props: {
   )
 }
 
-export function SettingsCardSlot(props: SettingsCardProps): JSX.Element | null {
+export function SettingsCardSlot(props: SettingsCardProps): React.JSX.Element | null {
   const { t } = props
   if (props.view !== 'page') return null
 

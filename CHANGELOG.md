@@ -6,6 +6,36 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **对齐 DSH 0.3.0-rc.1 宿主基线**：`devDependencies` 的 `@deepseek-ai/*` 全家族由
+  `0.3.0-alpha.1` 升到 `0.3.0-rc.1`；`@deepseek-ai/cordis` 由 `4.2.0-alpha.4` 升到正式版
+  `4.2.0`；`@deepseek-ai/schemastery` 由 `~3.20.0-alpha.4` 回到正式版 `~3.20.0`。
+  peer 的 cordis 由 `^4.2.0-alpha.4` 改为 `^4.2.0`；其余 `@deepseek-ai/dsh-*` peer 的
+  「宿主代下界」`>=0.2.2-rc.1` 保持不变。`engines.dsh` 仍为 `>=0.2.2-rc.1 <0.3.0`：
+  实测宿主按 `semver.satisfies(v, range, { includePrerelease: true })` 判定，
+  `0.3.0-rc.1` 落在该区间内，不需要改上界。
+- **客户端运行时升到 React 19**：rc.1 由 `@deepseek-ai/dsh-client-ui-react` 这一行向浏览器
+  模块表供给 React，其 `devDependencies` 声明 `react ^19.3.1`，且官方升级指引明确
+  「DSH 不再支持 React 18」。因此 peer 与 devDependency 的 `react`/`react-dom` 由
+  `^18.2.0` 改为 `^19.3.1`，`@types/react`/`@types/react-dom` 由 `~18.3` 改为 `~19.3`。
+  插件自带的 React 副本不进页面，只服务类型检查与单测，所以它与模块表必须同代。
+
+### Fixed
+
+- **`src/client/SettingsCard.tsx` 的 `JSX.Element` 改为 `React.JSX.Element`**：
+  React 19 的类型移除了全局 `JSX` 命名空间，四处标注在 `@types/react` 19.3 下无法编译。
+  已逐处核对上下文后替换，未改动任何渲染逻辑。
+
+### Added
+
+- **`test/upgrade-contract.test.ts` 的 U3 增加 React 声明门禁**：断言 peer 与 devDependency
+  的 `react`/`react-dom` 都在 `^19.3.1`、类型包都在 `~19.3`。这条守卫的是本轮实测出的
+  真实破坏点——宿主模块表给的是 React 19，声明若停在 18 线，类型与运行时会静默错代。
+- **U2/U3 的基线常量跟进到 rc.1 线**：`dsh` 家族由 `0.3.0-alpha.1` 改为 `0.3.0-rc.1`，
+  cordis 由 `4.2.0-alpha.4` 改为 `4.2.0`，schemastery 由 `~3.20.0-alpha.4` 改为 `~3.20.0`。
+  断言本意（精确同代、peer 锁 4.2 线）原样保留，只更新记录的基线值。
+
 ## [2.8.7] - 2026-12-12
 
 ### Changed

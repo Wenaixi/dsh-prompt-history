@@ -68,19 +68,29 @@ test('U2 devDependencies 的 dsh 家族与 cordis/schemastery 同一代', () => 
   const dshPkgs = Object.entries(dev).filter(([name]) => name.startsWith('@deepseek-ai/dsh'))
   assert.ok(dshPkgs.length > 0, '必须声明 dsh 家族 devDependencies')
   for (const [name, version] of dshPkgs) {
-    assert.equal(version, '0.3.0-alpha.1', `${name} 必须与宿主 0.3.0-alpha.1 同代`)
+    assert.equal(version, '0.3.0-rc.1', `${name} 必须与宿主 0.3.0-rc.1 同代`)
   }
-  assert.equal(dev['@deepseek-ai/cordis'], '4.2.0-alpha.4', 'cordis 必须是 4.2.0-alpha.4')
-  assert.equal(dev['@deepseek-ai/schemastery'], '~3.20.0-alpha.4', 'schemastery 必须是 3.20.0-alpha.4 线')
+  assert.equal(dev['@deepseek-ai/cordis'], '4.2.0', 'cordis 必须是正式版 4.2.0')
+  assert.equal(dev['@deepseek-ai/schemastery'], '~3.20.0', 'schemastery 必须是 3.20.0 线')
 })
 
-test('U3 cordis peer 与 devDependency 同代', () => {
-  assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'], '^4.2.0-alpha.4',
+test('U3 cordis peer 与 devDependency 同代，React 声明对齐宿主模块表', () => {
+  assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'], '^4.2.0',
     'cordis 4.1 删掉了字符串 ctx.root，peer 必须锁在 4.2 线')
   // 其余 dsh-* peer 保留宿主代下界，不要跟着 devDependency 一起改（peer 是「宿主提供」的语义）。
   const dshPeers = Object.entries(pkg.peerDependencies).filter(([name]) => name.startsWith('@deepseek-ai/dsh'))
   for (const [name, range] of dshPeers) {
     assert.equal(range, '>=0.2.2-rc.1', `${name} 的宿主代下界必须保持 >=0.2.2-rc.1`)
+  }
+  // 浏览器模块表的 React 由宿主的 @deepseek-ai/dsh-client-ui-react 行供给，rc.1 定在 ^19.3.1。
+  // 插件自带的 React 副本不会进页面，它只服务类型检查与单测；写成 18 线会让类型与运行时错代。
+  const reactPkgs = ['react', 'react-dom']
+  for (const name of reactPkgs) {
+    assert.equal(pkg.peerDependencies[name], '^19.3.1', `${name} peer 必须跟随宿主模块表的 React 19 线`)
+    assert.equal(pkg.devDependencies[name], '^19.3.1', `${name} devDependency 必须跟随宿主模块表的 React 19 线`)
+  }
+  for (const name of ['@types/react', '@types/react-dom']) {
+    assert.equal(pkg.devDependencies[name], '~19.3', `${name} 必须按 React 19 类型编译`)
   }
 })
 
