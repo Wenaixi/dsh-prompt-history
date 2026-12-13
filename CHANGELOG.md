@@ -4,22 +4,30 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [2.8.8] - 2026-12-13
 
 ### Changed
 
+- **`engines.dsh` 上界改为精确的 `<=0.3.0-rc.1`**：由 `>=0.2.2-rc.1 <0.3.0` 收紧为
+  `>=0.2.2-rc.1 <=0.3.0-rc.1`。宽松上界会放行 0.3.0 的整条预发布线（未来的 rc.2、rc.3
+  同样被判兼容），而本插件只在 rc.1 上验证过。精确上界明确表态「最高支持到 rc.1」。
+  实测（宿主 `evaluatePluginCompatibility` + `includePrerelease: true`）：接受
+  `0.2.2-rc.1`、`0.2.2-rc.5`、`0.2.3-alpha.4`、`0.3.0-alpha.1`、`0.3.0-alpha.2`、
+  `0.3.0-rc.1`；拒绝 `0.3.0-rc.2`、`0.3.0`、`0.3.1-alpha.1`、`0.4.0-alpha.1`。
+  注意不要写成裸 `0.3.0-rc.1`（无比较符会被当成等值区间，连 alpha 线一起拒掉）。
+  代价是宿主每发一个新 rc 或正式版都要同步抬这个上界。
 - **对齐 DSH 0.3.0-rc.1 宿主基线**：`devDependencies` 的 `@deepseek-ai/*` 全家族由
   `0.3.0-alpha.1` 升到 `0.3.0-rc.1`；`@deepseek-ai/cordis` 由 `4.2.0-alpha.4` 升到正式版
   `4.2.0`；`@deepseek-ai/schemastery` 由 `~3.20.0-alpha.4` 回到正式版 `~3.20.0`。
   peer 的 cordis 由 `^4.2.0-alpha.4` 改为 `^4.2.0`；其余 `@deepseek-ai/dsh-*` peer 的
-  「宿主代下界」`>=0.2.2-rc.1` 保持不变。`engines.dsh` 仍为 `>=0.2.2-rc.1 <0.3.0`：
-  实测宿主按 `semver.satisfies(v, range, { includePrerelease: true })` 判定，
-  `0.3.0-rc.1` 落在该区间内，不需要改上界。
+  「宿主代下界」`>=0.2.2-rc.1` 保持不变。
 - **客户端运行时升到 React 19**：rc.1 由 `@deepseek-ai/dsh-client-ui-react` 这一行向浏览器
   模块表供给 React，其 `devDependencies` 声明 `react ^19.3.1`，且官方升级指引明确
   「DSH 不再支持 React 18」。因此 peer 与 devDependency 的 `react`/`react-dom` 由
   `^18.2.0` 改为 `^19.3.1`，`@types/react`/`@types/react-dom` 由 `~18.3` 改为 `~19.3`。
   插件自带的 React 副本不进页面，只服务类型检查与单测，所以它与模块表必须同代。
+- **README 徽章改为如实显示精确上界 `0.3.0-rc.1`**：徽章由 `engines.dsh` 推导，闭区间上限
+  按规则原样显示。既然已经拒绝 rc.2，就不能继续对外承诺整条 0.3 线。
 
 ### Fixed
 
@@ -29,9 +37,16 @@
 
 ### Added
 
-- **`test/upgrade-contract.test.ts` 的 U3 增加 React 声明门禁**：断言 peer 与 devDependency
-  的 `react`/`react-dom` 都在 `^19.3.1`、类型包都在 `~19.3`。这条守卫的是本轮实测出的
-  真实破坏点——宿主模块表给的是 React 19，声明若停在 18 线，类型与运行时会静默错代。
+- **`test/upgrade-contract.test.ts` 的 U1 升级为精确上界门禁**：正向覆盖 `0.2.2-rc.1`、
+  `0.2.3-alpha.4`、`0.3.0-alpha.1`、`0.3.0-rc.1`；负向覆盖 `0.3.0-rc.2`、`0.3.0`、
+  `0.3.1-alpha.1`、`0.4.0-alpha.1`。并新增反向守护：宽松写法 `<0.3.0` 会错误接受
+  `0.3.0-rc.2`，裸版本号会连 `0.3.0-alpha.1` 都拒掉——两种错写法都必须让 U1 变红。
+- **U3 增加 React 声明门禁**：断言 peer 与 devDependency 的 `react`/`react-dom` 都在
+  `^19.3.1`、类型包都在 `~19.3`。这条守卫的是本轮实测出的真实破坏点——宿主模块表给的是
+  React 19，声明若停在 18 线，类型与运行时会静默错代。
+- **U5 徽章门禁跟随精确上界**：断言徽章为 `0.3.0-rc.1`，并保留 `<0.3.0-0` → `0.2.x`、
+  `<0.3.0` → `0.3.x`、闭区间原样显示、无上限写 `下界+` 四种归约对照，
+  确保三种上界写法不会被压成同一个标签。
 - **U2/U3 的基线常量跟进到 rc.1 线**：`dsh` 家族由 `0.3.0-alpha.1` 改为 `0.3.0-rc.1`，
   cordis 由 `4.2.0-alpha.4` 改为 `4.2.0`，schemastery 由 `~3.20.0-alpha.4` 改为 `~3.20.0`。
   断言本意（精确同代、peer 锁 4.2 线）原样保留，只更新记录的基线值。
@@ -387,7 +402,9 @@
 - 修复 2.0.1 客户端从未加载成功：tsdown 产物注册 id 仍是旧名 `dsh-prompt-history`，与改名后的包名 `@wenaixi/dsh-prompt-history` 不一致，client-modules 报 `loaded without registering` 导致整条 client bundle 无法激活；产物 id 与配置插槽 key 一并修正为包名。
 - `cordis.patch.yml` 与 schema 默认值逐字段对齐，消除 config-editor 深比较判定差异。
 
-[Unreleased]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.7.1...HEAD
+[Unreleased]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.8...HEAD
+[2.8.8]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.7...v2.8.8
+[2.8.7]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.7.1...v2.8.7
 [2.7.1]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.7.0...v2.7.1
 [2.7.0]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.6.2...v2.7.0
 [2.6.2]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.6.1...v2.6.2
