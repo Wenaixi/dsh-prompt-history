@@ -4,6 +4,36 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.8.9] - 2026-12-15
+
+### Changed
+
+- **`engines.dsh` 统一为 `>=0.3.0-0 <=0.3.99`**：由 `>=0.2.2-rc.1 <=0.3.0-rc.3` 换为
+  新区间。弃 `<0.3.0` 支持（低于 0.3.0 一律拒绝）；下界带 `-0` 放行 0.3.0 整条预发布线
+  （alpha/rc/正式版）——实测（宿主 `includePrerelease: true` 判定）裸 `>=0.3.0` 会拒掉
+  当前官方最新发布的 `0.3.0-rc.2`，而 `>=0.3.0-0` 放行它。必过：`0.3.0-alpha.1`、
+  `0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0`、`0.3.99`；必拒：`0.2.3-alpha.4`、`0.2.2-rc.5`、
+  `0.3.100`、`0.4.0`。上界 `<=0.3.99` 是整条 0.3 线的人工哨兵，拒绝 0.3.100 与 0.4.0。
+- **peer 下限同步抬到 `>=0.3.0-0`**：七个 `@deepseek-ai/dsh-*` peer 由
+  `>=0.2.2-rc.1` 改为 `>=0.3.0-0`，保持原有开放上界（不加 `<=0.3.99`，上界门禁由
+  `engines.dsh` 独占）。cordis peer 保持 `^4.2.0`；react peer 保持 `^19.3.1` 不动。
+- **README 徽章归约改为 `0.3.x`**：`scripts/update-badges.mjs` 的 `badgeText` 对
+  `<=X.Y.99` 哨兵上界归约成 `X.Y.x`（承诺整条 0.3 线，而非更个具体补丁号）；其余归约
+  对照（精确闭区间原样、`<0.3.0-0` → `0.2.x`、`<0.3.0` → `0.3.x`、无上限写 `下界+`）
+  保留。U5 门禁同步更新，并保留旧精确上界 `<=0.3.0-rc.3` 原样显示的对照断言。
+- **开发依赖对齐未完成（如实记录）**：`devDependencies` 的 `@deepseek-ai/dsh-*`
+  仍为 `0.3.0-rc.1`。本轮尝试用 npm 刷到 `0.3.0-rc.2` 时 arborist 在去重阶段崩溃
+  （`Cannot read properties of null (reading 'matches')`，与上轮同一故障），
+  已 `git checkout` 还原 `package.json` 与 `pnpm-lock.yaml`，未留半截改动。
+  本机无 pnpm/corepack 可用，故未强行刷版；U2 门禁保持 rc.1 真值。装上 pnpm 后
+  再单独刷 devDeps 并把 U2 翻到 rc.2。
+
+### Added
+
+- **`test/upgrade-contract.test.ts` 的 U1/U3/U5 跟进新区间语义**：U1 必过/必拒名单按
+  新区间重写，并新增反例守卫——旧区间 `<=0.3.0-rc.3` 会错误拒绝 `0.3.0` 正式版、
+  裸下界 `>=0.3.0` 会误拒 `0.3.0-rc.2`，两条都必须让 U1 变红（已做可失败检验）。
+
 ## [2.8.8] - 2026-12-13
 
 ### Changed
@@ -402,7 +432,8 @@
 - 修复 2.0.1 客户端从未加载成功：tsdown 产物注册 id 仍是旧名 `dsh-prompt-history`，与改名后的包名 `@wenaixi/dsh-prompt-history` 不一致，client-modules 报 `loaded without registering` 导致整条 client bundle 无法激活；产物 id 与配置插槽 key 一并修正为包名。
 - `cordis.patch.yml` 与 schema 默认值逐字段对齐，消除 config-editor 深比较判定差异。
 
-[Unreleased]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.8...HEAD
+[Unreleased]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.9...HEAD
+[2.8.9]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.8...v2.8.9
 [2.8.8]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.7...v2.8.8
 [2.8.7]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.7.1...v2.8.7
 [2.7.1]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.7.0...v2.7.1
