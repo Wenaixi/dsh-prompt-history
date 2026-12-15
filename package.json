@@ -1,6 +1,6 @@
 {
   "name": "@wenaixi/dsh-prompt-history",
-  "version": "2.8.8",
+  "version": "2.8.9",
   "description": "DeepSeek Harness plugin: Claude Code-style prompt history, double-Esc picker, selection quote/copy & right-click paste | DeepSeek Harness 插件：Claude Code 风格上下键历史回溯、双击 Esc 历史搜索、选中文本引用/自动复制与鼠标右键直接粘贴",
   "keywords": [
     "dsh",
@@ -37,7 +37,7 @@
   },
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.2-rc.1 <=0.3.0-rc.1"
+    "dsh": ">=0.2.2-rc.1 <=0.3.0-rc.2"
   },
   "dsh": {
     "bundle": {
@@ -87,18 +87,18 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.2.0",
-    "@deepseek-ai/dsh-api-session-controller": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-store": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-conversation": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-input-trigger": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-plugin-manager": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-session": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-settings": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-settings": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-api-session-controller": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-store": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-conversation": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-input-trigger": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-plugin-manager": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-session": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-settings": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-settings": "0.3.0-rc.2",
     "@deepseek-ai/schemastery": "~3.20.0",
     "@types/react": "~19.3",
     "@types/react-dom": "~19.3",

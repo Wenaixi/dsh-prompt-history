@@ -4,6 +4,34 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.8.9] - 2026-12-15
+
+### Changed
+
+- **`engines.dsh` 上界抬到精确的 `<=0.3.0-rc.2`**：由 `>=0.2.2-rc.1 <=0.3.0-rc.1` 放宽为
+  `>=0.2.2-rc.1 <=0.3.0-rc.2`。这是 2.8.8 引入的「精确上界」策略的常规续行——宿主每发一个
+  新 rc 就同步抬一格，只承诺验证过的版本。rc.1 → rc.2 的官方变更面只有四篇迁移指南
+  （agent-testing-register、cua-native-cleanup、pi-ai-1-10-model-catalog、pi-image-dimensions），
+  逐条核对后确认均不触及本插件：源码与测试里没有 `ctx.agents.register` / `AgentRegistry`
+  的任何引用（agent-loop testkit 变更只影响测试与生产 Agent 注册方）；本插件无原生构建产物
+  （CUA 清理只涉及宿主仓库 `packages/experimental/`）；不读写 `modelOverrides` 与模型目录
+  （pi-ai 目录变更）；不处理请求图片尺寸（默认 2000px 归属 pi-ai 适配层）。代码零改动，
+  devDependencies 的 `@deepseek-ai/*` 全家族随之由 `0.3.0-rc.1` 升到 `0.3.0-rc.2`，
+  typecheck 与构建即对 rc.2 类型基线验证通过。
+- **对照评估过的替代写法**：放宽到 `<0.4.0-0` / `<0.4.0`（放行整条 0.3 线）能少抬几次上界，
+  但在宿主的 `includePrerelease: true` 判定下，它会把 0.3.0 正式版与 0.3.1 预发布线一并
+  判为兼容——正是 2.8.8 收紧上界时明确拒绝的「对外承诺未验证版本」。U1 为此新增反例守卫：
+  `<0.4.0` 会错误接受 `0.3.1-alpha.1`。
+
+### Added
+
+- **U1 门禁随基线推进**：正向覆盖 `0.2.2-rc.1`、`0.2.3-alpha.4`、`0.3.0-alpha.1`、`0.3.0-rc.1`、
+  `0.3.0-rc.2`；拒绝名单改为 `0.3.0-rc.3`（假想的下一个 rc，防止宽松上界复活）、`0.3.0`、
+  `0.3.1-alpha.1`、`0.4.0-alpha.1`。`<0.3.0` 与 `<0.4.0` 两种宽松写法、`<0.3.0-0` /
+  `<=0.2.3-alpha.4` / 裸版本号三种错写法的反例守卫全部保留。
+- **U2 基线常量跟进到 rc.2 线**；**U5 徽章门禁随精确上界推进**到 `0.3.0-rc.2`
+  （两个 README 徽章已由 `scripts/update-badges.mjs` 同步改写）。
+
 ## [2.8.8] - 2026-12-13
 
 ### Changed
