@@ -9,6 +9,10 @@
  *
  * 判定算法与宿主一致：dsh-app-boot 用 semver.satisfies(v, range, { includePrerelease: true })。
  * 用默认参数（不带 includePrerelease）会得出大量假阴性，所以这里显式传同一组选项。
+ *
+ * 2026-12-15 区间变更：engines.dsh 由 `>=0.2.2-rc.1 <=0.3.0-rc.3` 改为
+ * `>=0.3.0-0 <=0.3.99`。弃 <0.3.0 支持；`-0` 下界放行 0.3.0 整条预发布线
+ * （实测：裸 `>=0.3.0` 在 includePrerelease 下拒掉 0.3.0-rc.2，`>=0.3.0-0` 则放行）。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -38,23 +42,18 @@ function loadSemver(): { satisfies: (v: string, r: string, o?: object) => boolea
   return req(path.join(storeDir, hit, 'node_modules', 'semver')) as never
 }
 
-test('U1 engines.dsh 精确放行到 0.3.0-rc.3，并在 rc.4 之前停住', () => {
+test('U1 engines.dsh 放行整条 0.3 线（>=0.3.0-0 <=0.3.99），拒绝更低与更高版本', () => {
   const semver = loadSemver()
   const range = pkg.engines.dsh
-  assert.equal(range, '>=0.2.2-rc.1 <=0.3.0-rc.3', '引擎区间必须与本文档基线同值')
+  assert.equal(range, '>=0.3.0-0 <=0.3.99', '引擎区间必须与本文档基线同值')
 
-  // 当前宿主实际版本必须通过，否则装上去就被跳过。
-  for (const v of ['0.2.2-rc.1', '0.2.3-alpha.4', '0.3.0-alpha.1']) {
+  // 必过：0.3.0 整条预发布线 + 正式版 + 上界哨兵。
+  for (const v of ['0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0', '0.3.99']) {
     assert.equal(semver.satisfies(v, range, HOST_OPTS), true, `${v} 必须判为兼容`)
   }
-  // 最高支持版本与当前已发布的最高版都必须通过（rc.3 预埋放行，发布后自动生效）。
-  assert.equal(semver.satisfies('0.3.0-rc.1', range, HOST_OPTS), true, '0.3.0-rc.1 必须判为兼容')
-  assert.equal(semver.satisfies('0.3.0-rc.2', range, HOST_OPTS), true, '0.3.0-rc.2 必须判为兼容')
-  assert.equal(semver.satisfies('0.3.0-rc.3', range, HOST_OPTS), true, '0.3.0-rc.3 必须判为兼容')
 
-  // 「精确的最高支持版本」：rc.3 之后的一切都必须在这里停住。
-  // rc.4 是本条门禁的关键判别点——宽松上界会放行它，所以它必须出现在拒绝名单里。
-  for (const v of ['0.3.0-rc.4', '0.3.0', '0.3.1-alpha.1', '0.4.0-alpha.1']) {
+  // 必拒：低于 0.3.0 的一切，以及高于 0.3.99 的版本。
+  for (const v of ['0.2.3-alpha.4', '0.2.2-rc.5', '0.3.100', '0.4.0']) {
     assert.equal(semver.satisfies(v, range, HOST_OPTS), false, `${v} 必须判为不兼容`)
   }
 
@@ -64,13 +63,13 @@ test('U1 engines.dsh 精确放行到 0.3.0-rc.3，并在 rc.4 之前停住', () 
     assert.equal(semver.satisfies('0.3.0-alpha.1', wrong, HOST_OPTS), false,
       `${wrong} 本应拒绝 0.3.0-alpha.1，这条守卫用于确认反例仍然有效`)
   }
-  // 旧的宽松上界 `<0.3.0`：放行整条预发布线，会错误接受 rc.4。
-  // 这正是把上界收紧到 `<=0.3.0-rc.3` 的理由；一旦有人改回宽松写法，上面的拒绝名单立刻变红。
-  assert.equal(semver.satisfies('0.3.0-rc.4', '>=0.2.2-rc.1 <0.3.0', HOST_OPTS), true,
-    '<0.3.0 会错误接受 0.3.0-rc.4，U1 的精确上界必须把它拒掉')
-  // 裸版本号（无比较符）会被当成等值区间，连 alpha.1 都拒掉。
-  assert.equal(semver.satisfies('0.3.0-alpha.1', '>=0.2.2-rc.1 0.3.0-rc.3', HOST_OPTS), false,
-    '无比较符的裸版本号不能用作上界，它会连 alpha 线一起拒掉')
+  // 旧区间 `>=0.2.2-rc.1 <=0.3.0-rc.3`：会错误拒绝正式版 0.3.0 与上界哨兵 0.3.99。
+  // 这正是把区间换到 `>=0.3.0-0 <=0.3.99` 的理由；改回去上面必过名单立刻变红。
+  assert.equal(semver.satisfies('0.3.0', '>=0.2.2-rc.1 <=0.3.0-rc.3', HOST_OPTS), false,
+    '<=0.3.0-rc.3 会错误拒绝 0.3.0 正式版，U1 的新区间必须放行它')
+  // 裸下界 `>=0.3.0`（无 `-0`）：在 includePrerelease 下会拒掉当前发布的 rc.2。
+  assert.equal(semver.satisfies('0.3.0-rc.2', '>=0.3.0 <=0.3.99', HOST_OPTS), false,
+    '裸 >=0.3.0 会误拒 0.3.0-rc.2，下界必须带 -0')
 })
 
 test('U2 devDependencies 的 dsh 家族与 cordis/schemastery 同一代', () => {
@@ -88,10 +87,10 @@ test('U2 devDependencies 的 dsh 家族与 cordis/schemastery 同一代', () => 
 test('U3 cordis peer 与 devDependency 同代，React 声明对齐宿主模块表', () => {
   assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'], '^4.2.0',
     'cordis 4.1 删掉了字符串 ctx.root，peer 必须锁在 4.2 线')
-  // 其余 dsh-* peer 保留宿主代下界，不要跟着 devDependency 一起改（peer 是「宿主提供」的语义）。
+  // 其余 dsh-* peer 下限抬到 0.3 线（`-0` 放行预发布线），上界由 engines 独占门禁。
   const dshPeers = Object.entries(pkg.peerDependencies).filter(([name]) => name.startsWith('@deepseek-ai/dsh'))
   for (const [name, range] of dshPeers) {
-    assert.equal(range, '>=0.2.2-rc.1', `${name} 的宿主代下界必须保持 >=0.2.2-rc.1`)
+    assert.equal(range, '>=0.3.0-0', `${name} 的宿主代下界必须保持 >=0.3.0-0`)
   }
   // 浏览器模块表的 React 由宿主的 @deepseek-ai/dsh-client-ui-react 行供给，rc.1 定在 ^19.3.1。
   // 插件自带的 React 副本不会进页面，它只服务类型检查与单测；写成 18 线会让类型与运行时错代。
@@ -133,31 +132,32 @@ test('U4 client inject 覆盖全部构建期外部依赖', () => {
   assert.deepEqual(missing, [], `以下包被 client 源码引用但未在 dsh.client.inject 声明：${missing.join(', ')}`)
 })
 
-test('U5 README 徽章如实显示精确上界 0.3.0-rc.3 而不是 0.2.x', async () => {
+test('U5 README 徽章如实显示新区间归约值 0.3.x 而不是哨兵号 0.3.99', async () => {
   // 徽章由 scripts/update-badges.mjs 从 engines.dsh 推导，是给用户看的承诺。
-  // 上界有三种写法，语义各不相同，归约规则必须能区分，不能压成同一个标签：
-  //   `<0.3.0-0`  → 只支持上一系列，`0.2.x`
-  //   `<0.3.0`    → 放行整条预发布线（含 rc.4），`0.3.x`
-  //   `<=0.3.0-rc.3` → 精确停在 rc.3，如实显示 `0.3.0-rc.3`
+  // 新区间 `>=0.3.0-0 <=0.3.99` 放行整条 0.3 线（含正式版），上界 `<=0.3.99` 是
+  // 人工哨兵（拒绝 0.3.100 与 0.4.0），徽章应显示 `0.3.x` 而非哨兵号本身。
+  // 其余归约对照继续保留，用于证明徽章规则没有被压成同一个标签。
   const script = path.join(rootDir, 'scripts', 'update-badges.mjs')
   const { badgeText } = (await import(`file://${script}`)) as {
     badgeText: (range: string | undefined) => string | null
   }
-  assert.equal(badgeText(pkg.engines.dsh), '0.3.0-rc.3',
-    '精确上界必须原样显示：我们拒绝 rc.4，就不能对外承诺整条 0.3 线')
-  // 对照：宽松写法若被改回来，徽章会退回 0.3.x——标签与真实判定不一致，U1 会同时变红。
+  assert.equal(badgeText(pkg.engines.dsh), '0.3.x',
+    '新区间放行整条 0.3 线，徽章必须显示 0.3.x 而不是哨兵 0.3.99')
+  // 对照：旧精确上界仍原样显示，证明归约规则区分了「精确钉版」与「整线放行」。
+  assert.equal(badgeText('>=0.2.2-rc.1 <=0.3.0-rc.3'), '0.3.0-rc.3',
+    '旧精确上界原样显示 0.3.0-rc.3')
   assert.equal(badgeText('>=0.2.2-rc.1 <0.3.0'), '0.3.x',
-    '宽松上界放行 rc.4，对外显示整条 0.3 线')
+    '宽松上界放行 0.3 线，对外显示整条 0.3 线')
   assert.equal(badgeText('>=0.2.2-rc.1 <0.3.0-0'), '0.2.x',
-    '带 -0 的后缀只支持上一系列，必须归约成 0.2.x')
+    '带 -0 的后缀在上界位置只支持上一系列，必须归约成 0.2.x')
   assert.equal(badgeText('>=0.2.2-rc.1 <=0.2.3-alpha.4'), '0.2.3-alpha.4',
     '闭区间上限必须原样显示')
   assert.equal(badgeText('>=0.2.2-rc.1'), '0.2.2-rc.1+', '无上限时如实写明下界')
 
   // 两个 README 的徽章必须已经按上式更新过，否则脚本与文档已经漂移。
-  // shields.io 把 `-` 转义成 `--`，所以路径段是 `DSH-0.3.0--rc.3`。
+  // shields.io 把 `-` 转义成 `--`，所以路径段是 `DSH-0.3.x`。
   for (const file of ['README.md', 'README.zh.md']) {
     const readme = fs.readFileSync(path.join(rootDir, file), 'utf-8')
-    assert.ok(readme.includes('badge/DSH-0.3.0--rc.3'), `${file} 的徽章必须显示精确上界 0.3.0-rc.3`)
+    assert.ok(readme.includes('badge/DSH-0.3.x'), `${file} 的徽章必须显示 0.3.x`)
   }
 })

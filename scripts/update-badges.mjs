@@ -12,6 +12,8 @@
 // 提取规则：把 `>=A <B` 的上限 B 归约成主次版本 `X.Y.x`。
 // 例如 `<0.3.0-0` -> `0.2.x`（表示「0.2 系列」）。
 // 没有上限时如实显示 `>=A`，而不是假装有上限。
+// 2026-12-15 起新区间 `>=0.3.0-0 <=0.3.99`：放行 0.3 整条线（含预发布与正式版）但拒绝 0.3 以下。
+// 徽章显示 `0.3.x`（见 badgeText 中既有规则 2 的文案分支）。
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +29,8 @@ const root = dirname(fileURLToPath(import.meta.url)) + '/..';
  *      前者拒绝 0.3.0-alpha.1，后者放行它，因此不能合并成同一条规则。
  *   1. 闭区间上限 `<=X`：X 就是「支持的最高版本」，原样显示。
  *      这是最贴合声明的形态：声明拒绝更高的版本，徽章就该写明停在 X。
+ *      例外：`<=0.3.99` 是 0.3 线开区间的人工上界哨兵（拒绝 0.3.100 与 0.4.0），
+ *      按 0.3.x 显示，对外承诺的是整条 0.3 线，而非某个具体补丁号。
  *   2. 开区间上限 `<X.Y.Z`（不带预发布标记）：归约成该系列 `X.Y.x`。
  *      `<0.3.0` 放行的是整条 0.3.0 预发布线（alpha、rc 都通过），所以对外显示 `0.3.x`。
  *      徽章必须与声明同源：声明拒绝的版本，徽章不得对外承诺。跨仓视觉统一是次要目标，
@@ -35,9 +39,14 @@ const root = dirname(fileURLToPath(import.meta.url)) + '/..';
  */
 export function badgeText(enginesDsh) {
   if (typeof enginesDsh !== 'string' || enginesDsh.trim() === '') return null;
-  // 1. `<=0.2.3-alpha.4` 这类闭区间：直接就是最能说明问题的那个版本号
-  const inclusive = enginesDsh.match(/<=\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/);
-  if (inclusive) return inclusive[1];
+  // 1. `<=0.2.3-alpha.4` 这类闭区间：直接就是最能说明问题的那个版本号。
+  //    例外：`<=0.3.99` 是「整条 0.3 线」的人工上界哨兵，归约成 `0.3.x`。
+  const inclusive = enginesDsh.match(/<=\s*(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?/);
+  if (inclusive) {
+    const [, major, minor, patch] = inclusive;
+    if (patch === '99') return `${major}.${minor}.x`;
+    return enginesDsh.match(/<=\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/)[1];
+  }
   // 2. 排他上限。带 `-0` 的后缀表示「该版本的任何预发布都不算」，只支持上一系列。
   const upper = enginesDsh.match(/<(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?/);
   if (upper) {
