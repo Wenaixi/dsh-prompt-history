@@ -78,10 +78,10 @@ test('U2 devDependencies 的 dsh 家族与 cordis/schemastery 同一代', () => 
   const dshPkgs = Object.entries(dev).filter(([name]) => name.startsWith('@deepseek-ai/dsh'))
   assert.ok(dshPkgs.length > 0, '必须声明 dsh 家族 devDependencies')
   for (const [name, version] of dshPkgs) {
-    assert.equal(version, '0.3.0-rc.1', `${name} 必须与宿主 0.3.0-rc.1 同代`)
+    assert.equal(version, '0.3.0-rc.4', `${name} 必须与宿主 0.3.0-rc.4 同代`)
   }
-  assert.equal(dev['@deepseek-ai/cordis'], '4.2.0', 'cordis 必须是正式版 4.2.0')
-  assert.equal(dev['@deepseek-ai/schemastery'], '~3.20.0', 'schemastery 必须是 3.20.0 线')
+  assert.equal(dev['@deepseek-ai/cordis'], '4.2.1', 'cordis 必须是正式版 4.2.1')
+  assert.equal(dev['@deepseek-ai/schemastery'], '~3.20.1', 'schemastery 必须是 3.20.1 线')
 })
 
 test('U3 cordis peer 与 devDependency 同代，React 声明对齐宿主模块表', () => {
