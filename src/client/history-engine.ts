@@ -23,17 +23,38 @@ export interface HistoryRecord {
   readonly text: string
   readonly time: number
   readonly seq?: number | undefined
-  /** 全局历史的来源会话标识：seq 只在单个会话内唯一，跨会话去重必须看它。 */
+/** 聚合视图里的来源会话标识：seq 只在单个会话内唯一，跨会话去重必须看它。 */
   readonly sourceSessionId?: string | undefined
+  /** 旧版全局归档可能携带的来源工作区标识（兼容保留）。 */
+  readonly sourceWorkspaceId?: string | undefined
 }
+
+/** 上下键历史的三种作用域：仅当前会话 / 同一工作区 / 所有会话。 */
+export type HistoryScope = 'session' | 'workspace' | 'global'
 
 export interface PromptHistoryConfig {
   historyEnabled: boolean
-  globalHistory: boolean
+  /** 旧版布尔开关；仅在 historyScope 缺省时参与兼容推导。 */
+  globalHistory?: boolean
+  /** 三态作用域；缺省时 globalHistory=true 等价 global，否则 session。 */
+  historyScope?: HistoryScope
   maxHistoryItems: number
   doubleEsc: boolean
   fuzzyMatch: boolean
   ignoreLeadingSpace?: boolean
+}
+
+interface NormalizedConfig extends Omit<PromptHistoryConfig, 'historyScope' | 'globalHistory' | 'ignoreLeadingSpace'> {
+  historyScope: HistoryScope
+  globalHistory: boolean
+  ignoreLeadingSpace: boolean
+}
+
+function normalizeScope(config: Pick<PromptHistoryConfig, 'historyScope' | 'globalHistory'>): HistoryScope {
+  if (config.historyScope === 'session' || config.historyScope === 'workspace' || config.historyScope === 'global') {
+    return config.historyScope
+  }
+  return config.globalHistory === true ? 'global' : 'session'
 }
 
 export interface StorageDriver {
@@ -46,6 +67,8 @@ export interface StorageDriver {
    */
   save(records: readonly HistoryRecord[], scope?: string, protectScope?: string): boolean
   remove?(scope: string): void
+  /** 枚举全部会话日志，供全局视图聚合；未实现的旧驱动由引擎退回内存已知会话。 */
+  listSessions?(): ReadonlyArray<{ readonly sessionId: string; readonly records: readonly HistoryRecord[] }>
 }
 
 export interface EngineClock {
@@ -187,11 +210,14 @@ export const DEFAULT_STORAGE: StorageDriver = {
             const seq = typeof rawSeq === 'number' && Number.isFinite(rawSeq) ? rawSeq : undefined
             const rawSource = (item as { sourceSessionId?: unknown }).sourceSessionId
             const sourceSessionId = typeof rawSource === 'string' && rawSource !== '' ? rawSource : undefined
+            const rawWorkspace = (item as { sourceWorkspaceId?: unknown }).sourceWorkspaceId
+            const sourceWorkspaceId = typeof rawWorkspace === 'string' && rawWorkspace !== '' ? rawWorkspace : undefined
             return {
               text: (item as { text: string }).text,
               time,
               ...(seq !== undefined ? { seq } : {}),
               ...(sourceSessionId !== undefined ? { sourceSessionId } : {}),
+              ...(sourceWorkspaceId !== undefined ? { sourceWorkspaceId } : {}),
             }
           }
           return null
@@ -231,11 +257,175 @@ export const DEFAULT_STORAGE: StorageDriver = {
       /* ignore */
     }
   },
+  listSessions: () => {
+    const entries: Array<{ readonly sessionId: string; readonly records: readonly HistoryRecord[] }> = []
+    try {
+      if (typeof localStorage === 'undefined') return entries
+      const prefix = `${STORAGE_PREFIX}.session:`
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i)
+        if (key === null || !key.startsWith(prefix)) continue
+        const sessionId = key.slice(prefix.length)
+        if (sessionId === '') continue
+        entries.push({ sessionId, records: DEFAULT_STORAGE.load(sessionId) })
+      }
+    } catch {
+      // 枚举失败时返回已收集部分；不阻塞当前会话加载。
+    }
+    entries.sort((a, b) => a.sessionId.localeCompare(b.sessionId))
+    return entries
+  },
 }
 
 const DEFAULT_CLOCK: EngineClock = {
   monotonicNow: () => (typeof performance !== 'undefined' ? performance.now() : Date.now()),
   wallClockNow: () => Date.now(),
+}
+
+/** 合并同一条记录时保留双方各自的来源字段，不受较短记录缺失影响。 */
+function mergeRecordFields(existing: HistoryRecord, record: HistoryRecord): HistoryRecord {
+  const mergedSeq = existing.seq ?? record.seq
+  const mergedSourceSessionId = existing.sourceSessionId ?? record.sourceSessionId
+  const mergedSourceWorkspaceId = existing.sourceWorkspaceId ?? record.sourceWorkspaceId
+  return {
+    text: existing.text,
+    time: record.time > 0 && existing.seq === undefined ? record.time : existing.time,
+    ...(mergedSeq !== undefined ? { seq: mergedSeq } : {}),
+    ...(mergedSourceSessionId !== undefined ? { sourceSessionId: mergedSourceSessionId } : {}),
+    ...(mergedSourceWorkspaceId !== undefined ? { sourceWorkspaceId: mergedSourceWorkspaceId } : {}),
+  }
+}
+
+/**
+ * 单个历史环的排序、去重与容量裁剪。
+ *
+ * shared=false 用于当前会话私环：同一 seq 或同刻文本即同一事件。
+ * shared=true 用于工作区/全局共享环：只允许同来源会话内合并，
+ * 来源未知的旧记录仅合并字段完全相同的副本，绝不按裸 seq/时间邻近吞并。
+ */
+function sortAndClampRecords(
+  records: readonly HistoryRecord[],
+  shared: boolean,
+  cap: number,
+): HistoryRecord[] {
+  if (records.length <= 1) return records.slice(-cap)
+
+  const deduplicated: HistoryRecord[] = []
+  for (const record of records) {
+    let dupIdx = !shared && record.seq !== undefined && record.seq > 0
+      ? deduplicated.findIndex((d) => d.seq !== undefined && d.seq > 0 && d.seq === record.seq)
+      : -1
+
+    if (dupIdx === -1) {
+      let bestDelta = Number.POSITIVE_INFINITY
+      deduplicated.forEach((d, index) => {
+        if (d.text !== record.text) return
+        if (shared) {
+          const bothUnknown = d.sourceSessionId === undefined && record.sourceSessionId === undefined
+          const identicalLegacy = bothUnknown && d.time === record.time && d.seq === record.seq
+          if (!sameSource(d, record) && !identicalLegacy) return
+        }
+        let delta: number
+        if (d.time === record.time) {
+          delta = 0
+        } else if ((d.seq === undefined) !== (record.seq === undefined)) {
+          // 一方是带 seq 的正式回声，另一方是不带 seq 的乐观草稿：
+          // 只允许回声对齐到时间不晚于它的乐观条目。
+          const echoTime = d.seq !== undefined ? d.time : record.time
+          const optimisticTime = d.seq !== undefined ? record.time : d.time
+          if (echoTime < optimisticTime) return
+          delta = Math.abs(d.time - record.time)
+          if (delta > 5000) return
+        } else {
+          return
+        }
+        if (delta < bestDelta) {
+          bestDelta = delta
+          dupIdx = index
+        }
+      })
+    }
+
+    if (dupIdx === -1) {
+      deduplicated.push(record)
+    } else {
+      const existing = deduplicated[dupIdx]
+      if (existing !== undefined) {
+        const mergedSeq = existing.seq ?? record.seq
+        const mergedTime = record.time > 0 ? record.time : existing.time
+        const mergedSourceSessionId = existing.sourceSessionId ?? record.sourceSessionId
+        const mergedSourceWorkspaceId = existing.sourceWorkspaceId ?? record.sourceWorkspaceId
+        deduplicated[dupIdx] = {
+          text: existing.text,
+          time: mergedTime,
+          ...(mergedSeq !== undefined ? { seq: mergedSeq } : {}),
+          ...(mergedSourceSessionId !== undefined ? { sourceSessionId: mergedSourceSessionId } : {}),
+          ...(mergedSourceWorkspaceId !== undefined ? { sourceWorkspaceId: mergedSourceWorkspaceId } : {}),
+        }
+      }
+    }
+  }
+
+  deduplicated.sort((a, b) => {
+    if (a.time !== b.time) return a.time - b.time
+    return (a.seq ?? 0) - (b.seq ?? 0)
+  })
+  return deduplicated.slice(-cap)
+}
+
+/**
+ * 合并共享键（工作区或全局）的盘上记录与内存记录。
+ *
+ * 同一事件只保留一条：同来源会话下双方都有正 seq 时按 seq 判定；
+ * 来源未知的旧记录只合并字段完全相同的副本；其余沿用 sortAndClamp 的
+ * 同刻与乐观条目 5 秒窗口规则。
+ */
+function mergeSharedRecords(
+  disk: readonly HistoryRecord[],
+  memory: readonly HistoryRecord[],
+  cap: number,
+): HistoryRecord[] {
+  const sameEvent = (a: HistoryRecord, b: HistoryRecord): boolean => {
+    if (a.text !== b.text) return false
+    if (a.sourceSessionId === undefined || b.sourceSessionId === undefined) {
+      return a.sourceSessionId === b.sourceSessionId && a.time === b.time && a.seq === b.seq
+    }
+    if (a.sourceSessionId !== b.sourceSessionId) return false
+    if (a.seq !== undefined && b.seq !== undefined && a.seq > 0 && b.seq > 0) {
+      return a.seq === b.seq
+    }
+    if (a.time === b.time) return true
+    const oneOptimistic = (a.seq === undefined) !== (b.seq === undefined)
+    return oneOptimistic && Math.abs(a.time - b.time) <= 5000
+  }
+
+  const merged: HistoryRecord[] = []
+  for (const record of [...disk, ...memory]) {
+    const index = merged.findIndex((existing) => sameEvent(existing, record))
+    if (index === -1) {
+      merged.push(record)
+      continue
+    }
+    const existing = merged[index]
+    if (existing === undefined) continue
+    merged[index] = { ...mergeRecordFields(existing, record), time: Math.max(existing.time, record.time) }
+  }
+  merged.sort((a, b) => {
+    if (a.time !== b.time) return a.time - b.time
+    return (a.seq ?? 0) - (b.seq ?? 0)
+  })
+  return merged.slice(-cap)
+}
+
+function sameRecordLists(a: readonly HistoryRecord[], b: readonly HistoryRecord[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  return a.every((record, index) => {
+    const other = b[index]
+    return other !== undefined && record.text === other.text && record.time === other.time
+      && record.seq === other.seq && record.sourceSessionId === other.sourceSessionId
+      && record.sourceWorkspaceId === other.sourceWorkspaceId
+  })
 }
 
 /**
@@ -345,12 +535,18 @@ function echoDigest(text: string): string {
 }
 
 export class PromptHistoryEngine {
-  private config: PromptHistoryConfig
+  private config: NormalizedConfig
   private readonly storage: StorageDriver
   private readonly clock: EngineClock
 
+  /** 上下键浏览与 Ctrl+P/N：按当前 historyScope 指向的环。 */
   private history: HistoryRecord[] = []
+  /** 当前会话自己的私环：双击 Esc 与 Ctrl+R 搜索唯一可见的记录。 */
+  private sessionHistory: HistoryRecord[] = []
   private currentSessionId: string | null = null
+  private currentWorkspaceId: string | null = null
+  /** 当前工作区的宿主成员会话列表（不含嵌套子代理语义，仅用于聚合视图）。 */
+  private workspaceSessionIds: readonly string[] = []
   /** cleanupSession 解绑当前会话后的迟到输入闸门；重新 switchSession 绑定即复位。 */
   private detached = false
   private sessionHistories: Map<string, HistoryRecord[]> = new Map()
@@ -388,38 +584,127 @@ export class PromptHistoryEngine {
   private echoGuard: EchoGuardState = { pending: [], suppressed: [] }
 
   constructor(config: PromptHistoryConfig, storage?: StorageDriver, clock?: EngineClock) {
-    this.config = { ...config }
+    const historyScope = normalizeScope(config)
+    this.config = {
+      ...config,
+      historyScope,
+      globalHistory: historyScope === 'global',
+      ignoreLeadingSpace: config.ignoreLeadingSpace ?? false,
+    }
     this.storage = storage ?? DEFAULT_STORAGE
     this.clock = clock ?? DEFAULT_CLOCK
 
-    // 初始化时若开启跨会话记忆，从存储载入历史并裁剪
-    if (this.config.historyEnabled && this.config.globalHistory) {
-      this.hydrate()
-    }
+    if (this.config.historyEnabled) this.hydrate()
     if (this.config.ignoreLeadingSpace) this.loadEchoGuard()
   }
 
+  /** 上下键视图是否为共享环：全局，或工作区已解析到宿主 UUID。 */
+  private isShared(): boolean {
+    return this.config.historyScope === 'global'
+      || (this.config.historyScope === 'workspace' && this.currentWorkspaceId !== null && this.currentWorkspaceId !== '')
+  }
+
+  /** 聚合视图里的记录：保留原记录字段，补上来源会话（当前会话额外带来源工作区）。 */
+  private withSource(record: HistoryRecord, sessionId: string, workspaceId?: string | null): HistoryRecord {
+    return {
+      ...record,
+      sourceSessionId: sessionId,
+      ...(workspaceId !== undefined && workspaceId !== null && workspaceId !== '' ? { sourceWorkspaceId: workspaceId } : {}),
+    }
+  }
+
   /**
-   * 从存储重新载入当前作用域的历史环（唯一读入口）。
+   * 汇聚上下键共享视图。会话日志是唯一真源，切作用域从不搬运或删除历史：
+   * - 工作区：合并宿主工作区快照里该工作区所有成员会话的日志；
+   * - 全局：合并全部会话日志，并兼容读入旧版单一全局键归档（现代记录按来源去重）。
+   */
+  private buildHistoryView(): HistoryRecord[] {
+    if (!this.isShared()) return this.sessionHistory
+    const candidates: HistoryRecord[] = []
+    const seen = new Set<string>()
+    const pushRecords = (sessionId: string, records: readonly HistoryRecord[], own: boolean): void => {
+      seen.add(sessionId)
+      for (const record of records) {
+        candidates.push(this.withSource(record, sessionId, own ? this.currentWorkspaceId : undefined))
+      }
+    }
+    if (this.currentSessionId !== null) {
+      pushRecords(this.currentSessionId, this.sessionHistory, true)
+    }
+    if (this.config.historyScope === 'global') {
+      if (typeof this.storage.listSessions === 'function') {
+        for (const entry of this.storage.listSessions()) {
+          if (seen.has(entry.sessionId)) continue
+          pushRecords(entry.sessionId, entry.records, false)
+        }
+      }
+      for (const [sessionId, records] of this.sessionHistories) {
+        if (seen.has(sessionId)) continue
+        pushRecords(sessionId, records, false)
+      }
+      for (const record of this.storage.load()) candidates.push(record)
+    } else {
+      const members = new Set<string>(this.workspaceSessionIds)
+      if (this.currentSessionId !== null) members.add(this.currentSessionId)
+      for (const sessionId of members) {
+        if (seen.has(sessionId)) continue
+        const disk = this.storage.load(sessionId)
+        const fallback = this.sessionHistories.get(sessionId)
+        pushRecords(sessionId, disk.length > 0 || fallback === undefined ? disk : fallback, false)
+      }
+    }
+    return mergeSharedRecords(candidates, [], this.config.maxHistoryItems)
+  }
+
+  /**
+   * 旧版全局归档兼容迁移：仅在显式进入全局视图时执行。
    *
-   * 历史环该读哪一份存储，只取决于「此刻的配置真值」，而不再取决于
-   * 「刚刚发生了哪一次配置翻转」或「是哪个入口触发的」。早先三个读入口
-   * 各写一套读盘逻辑，于是留下两处静默失效：
-   *   - updateConfig 里 historyEnabled 关→开没有任何载入分支，历史环空着；
-   *   - switchSession 的 global 分支只设 id 不读盘，先翻转再绑定就永远空。
+   * 旧全局键里的记录若带 sourceSessionId，就补回对应会话日志，让用户随后切回
+   * 工作区/仅会话时仍能看到自己的历史；全局键本身保持原样（不写不删）。
+   * 来源未知的旧记录只留在全局视图里，不猜归属，也不进入任何会话私环。
+   */
+  private importLegacyGlobalIntoSessions(): void {
+    const legacy = this.storage.load()
+    if (legacy.length === 0) return
+    const bySession = new Map<string, HistoryRecord[]>()
+    for (const record of legacy) {
+      const sessionId = record.sourceSessionId
+      if (sessionId === undefined || sessionId === '') continue
+      const list = bySession.get(sessionId) ?? []
+      list.push({
+        text: record.text,
+        time: record.time,
+        ...(record.seq !== undefined ? { seq: record.seq } : {}),
+      })
+      bySession.set(sessionId, list)
+    }
+    const cap = this.config.maxHistoryItems
+    for (const [sessionId, incoming] of bySession) {
+      const isCurrent = sessionId === this.currentSessionId
+      const existing = isCurrent ? this.sessionHistory : this.storage.load(sessionId)
+      const merged = sortAndClampRecords([...existing, ...incoming], false, cap)
+      if (isCurrent) this.sessionHistory = merged
+      this.rememberSession(sessionId, [...merged])
+      this.storage.save(merged, sessionId)
+    }
+  }
+
+  /**
+   * 从存储载入当前会话日志与上下键视图。
+   * 会话切换/总开关重开都走这里；共享视图完全由会话日志实时派生。
    */
   private hydrate(): void {
     const cap = this.config.maxHistoryItems
-    if (this.config.globalHistory) {
-      this.history = [...this.storage.load()].slice(-cap)
-    } else if (this.currentSessionId !== null) {
-      const loaded = [...this.storage.load(this.currentSessionId)].slice(-cap)
-      this.rememberSession(this.currentSessionId, loaded)
-      this.history = loaded
-    } else {
-      this.history = []
+    if (this.config.historyScope === 'global') this.importLegacyGlobalIntoSessions()
+    if (this.currentSessionId === null) {
+      this.sessionHistory = []
+      this.history = this.config.historyScope === 'global' ? this.buildHistoryView() : []
+      return
     }
-    this.sortAndClamp()
+    const loaded = sortAndClampRecords(this.storage.load(this.currentSessionId), false, cap)
+    this.sessionHistory = loaded
+    this.rememberSession(this.currentSessionId, [...loaded])
+    this.history = this.isShared() ? this.buildHistoryView() : this.sessionHistory
   }
 
   /** 获取当前运行模式 */
@@ -429,20 +714,62 @@ export class PromptHistoryEngine {
     return 'idle'
   }
 
-  /** 只读暴露历史列表 */
+  /** 只读暴露上下键视图（随 historyScope 指向会话私环/工作区聚合/全局聚合）。 */
   public getHistory(): readonly HistoryRecord[] {
     return this.history
   }
 
-  /** 动态更新配置（处理运行时容量缩容、开关变更） */
+  /** 只读暴露当前会话私环（双击 Esc / Ctrl+R 搜索的数据源，不受共享作用域影响）。 */
+  public getSessionHistory(): readonly HistoryRecord[] {
+    return this.sessionHistory
+  }
+
+  private normalizeSession(): void {
+    this.sessionHistory = sortAndClampRecords(this.sessionHistory, false, this.config.maxHistoryItems)
+    if (this.currentSessionId !== null) this.rememberSession(this.currentSessionId, [...this.sessionHistory])
+    if (!this.isShared()) this.history = this.sessionHistory
+  }
+
+  /**
+   * 只把当前会话私环写到会话键，并同步内存缓存。
+   * 工作区/全局视图是派生结果，不另写一份会漂移的副本；旧全局归档保持只读兼容。
+   */
+  private persistCurrent(): boolean {
+    if (this.currentSessionId === null) return !this.detached
+    const sessionSnapshot = [...this.sessionHistory]
+    this.rememberSession(this.currentSessionId, [...sessionSnapshot])
+    let ok = true
+    if (this.storage.save(sessionSnapshot, this.currentSessionId) === false) {
+      ok = false
+      if (typeof console !== 'undefined') {
+        console.warn('[dsh-prompt-history] 历史写入失败，已保留内存与旧存储中的历史以免丢失')
+      }
+    }
+    return ok
+  }
+
+  /** 动态更新配置（处理运行时容量缩容、总开关与三态作用域变更） */
   public updateConfig(patch: Partial<PromptHistoryConfig>): void {
-    const prevGlobal = this.config.globalHistory
+    const prevScope = this.config.historyScope
     const prevEnabled = this.config.historyEnabled
-    const prevIgnore = this.config.ignoreLeadingSpace ?? false
-    this.config = { ...this.config, ...patch }
+    const prevIgnore = this.config.ignoreLeadingSpace
+
+    const merged = { ...this.config, ...patch }
+    let nextScope = this.config.historyScope
+    if (patch.historyScope !== undefined) {
+      nextScope = normalizeScope({ historyScope: patch.historyScope })
+    } else if (patch.globalHistory !== undefined) {
+      nextScope = normalizeScope({ globalHistory: patch.globalHistory })
+    }
+    this.config = {
+      ...merged,
+      historyScope: nextScope,
+      globalHistory: nextScope === 'global',
+      ignoreLeadingSpace: merged.ignoreLeadingSpace ?? false,
+    }
+    const nextEnabled = this.config.historyEnabled
+    const nextIgnore = this.config.ignoreLeadingSpace
     const nextCap = this.config.maxHistoryItems
-    const nextGlobal = this.config.globalHistory
-    const nextIgnore = this.config.ignoreLeadingSpace ?? false
 
     if (prevIgnore !== nextIgnore) {
       // 任一方向翻转都不复用旧 pending：关闭时清未消费指纹，重开时不复活；
@@ -452,245 +779,112 @@ export class PromptHistoryEngine {
       this.writeEchoGuardNow()
     }
 
-    // globalHistory 翻转必须做数据迁移，否则下一次 persistCurrent 会静默覆盖
-    // 另一侧的存储：关→开时用当前会话列表覆盖全局键、开→关时用全局列表覆盖
-    // 会话键。两条路径都只需在设置卡点一下开关就会触发，且不可恢复。
-    //
-    // 迁移只是把已有历史在存储位置之间搬运，不记录任何新历史，所以与总开关
-    // 无关：historyEnabled 关闭期间也必须照做。否则全局历史会滞留在被放弃的
-    // 键里，重新开启后 hydrate() 读的是另一侧键，历史在界面与会话里永久消失。
-    // 关闭期间历史环已被清空，迁移的数据源改为存储本身（见下方开→关分支）。
-    //
-    // 迁移发生在同一次配置补丁里时，不能提前 return：设置卡预设一次性写 9 个
-    // 字段，globalHistory 与 historyEnabled 会同时翻转，返回会跳过下面的
-    // 浏览/搜索/Esc 复位与总开关载入分支（实测出现历史不载入、picker 卡在
-    // searching 无法关闭两种故障）。用 migrated 记录本次是否已迁移，供下面决定
-    // 还要不要再 hydrate。
-    let migrated = false
-    if (prevGlobal !== nextGlobal && this.currentSessionId !== null) {
-      if (nextGlobal) {
-        // 关 → 开：把全局存储里已有的记录并入当前列表，按时间/序号去重排序。
-        const stored = this.storage.load()
-        // 当前活跃会话的单会话旧记录没有来源标识：迁移到全局时必须归属当前会话，
-        // 否则同会话回声与相邻同文会被当作未知来源另立条目，导致内存与盘面重复。
-        // stored 里的旧全局未知来源记录保持未知，仍只合并字段完全相同的副本。
-        const sessionId = this.currentSessionId
-        // 总开关关闭期间历史环已被清空，当前会话键本身才是唯一的数据源：只读
-        // 内存会把这段历史留在被放弃的会话键里，重新开启后全局模式看不到它。
-        // 与下方开→关分支在关闭期间直接读全局键的理由完全对称。
-        const ring = prevEnabled
-          ? this.history
-          : [...this.storage.load(sessionId), ...this.history]
-        const current = sessionId === null
-          ? ring
-          : ring.map((record) => record.sourceSessionId === undefined
-              ? { ...record, sourceSessionId: sessionId }
-              : record)
-        this.history = [...stored, ...current]
-        this.rememberSession(this.currentSessionId, this.history)
-        this.sortAndClamp()
-        if (this.persistCurrent() === false) {
-          // 全局键没写进去：内存与会话键原样保留（不回滚、不删任何键），
-          // 下次重试或刷新后仍可从会话键恢复。只留一条可排查的告警。
-          if (typeof console !== 'undefined') {
-            console.warn('[dsh-prompt-history] 开启跨会话记忆时写入全局历史失败，当前历史已保留在内存与会话键中')
-          }
-        }
-      } else {
-        // 开 → 关：先把全局列表与当前会话列表合并，落进会话键，成功后才清空全局键。
-        //
-        // 反过来「先删全局键、再写会话键」时，一次配额失败就会让整段历史永久
-        // 消失：save 失败不抛错，旧实现根本无从得知。
-        //
-        // 总开关关闭期间 this.history 已被清空，全局键本身才是唯一的数据源：
-        // 必须直接读它。否则会把「空列表」写进会话键、再删掉全局键，全局历史
-        // 被永久丢光。
-        //
-        // 全局键是多实例共享的：只信内存环会把别的实例已写入、或本实例
-        // 尚未 hydrate 的记录删掉（同文件 persistCurrent 已先读盘再合并）。
-        // 所以这里始终以磁盘为数据源，与内存环按同一事件合并后再迁移。
-        //
-        // 全局环里的 seq 必须在合并前剥掉：seq 是「单个会话」日志的偏移量，
-        // 不同会话各自从 0 起算。带进同一个列表后，sortAndClamp 的非 global
-        // 规则会按 seq 判重，A 的 seq=1 会把 B 的 seq=1 永久吞掉。会话键那份
-        // 的 seq 是同会话内的真值，保留。
-        const globalRing = this.mergeGlobalRecords(this.storage.load(), this.history)
-          .map(({ text, time }) => ({ text, time }))
-        this.history = [...globalRing, ...this.storage.load(this.currentSessionId)]
-        this.rememberSession(this.currentSessionId, this.history)
-        this.sortAndClamp()
-        if (this.persistCurrent() === false) {
-          // 会话键没写进去：全局键必须原样保留，下次开启跨会话记忆还能读回来。
-          if (typeof console !== 'undefined') {
-            console.warn('[dsh-prompt-history] 关闭跨会话记忆时写入会话历史失败，已保留全局历史以免丢失')
-          }
-        } else {
-          this.storage.remove?.('')
-        }
-      }
-      // 总开关关闭时迁移只是存储搬运：搬完把内存环恢复为空，保持
-      // 「关闭期间历史环为空」的既有不变量；重新开启后由 hydrate() 读回。
-      if (!this.config.historyEnabled) this.history = []
-      migrated = true
-    }
-
-    // historyEnabled 关 → 开：关闭期间绑定过会话时历史环已被清空，而三个读入口
-    // 全带 historyEnabled 前置，同一会话也不会再次 switchSession，于是没有任何
-    // 路径会把它读回来。统一走 hydrate() 补上。
-    if (prevEnabled !== this.config.historyEnabled) {
-      // 总开关翻转后旧的浏览位置、搜索面板与双击 Esc 计时全部失效：
-      // 不复位的话，重新打开后的第一次 ↑ 会从旧 step 继续，↓ 回到 0 时
-      // 还会用关闭前的旧草稿覆盖输入框当前内容。关闭时还必须收起 picker，
-      // 否则浮层停在 searching，而 onKeyDown 已因总开关直接放行，Esc 也关不掉它。
+    const scopeChanged = prevScope !== nextScope
+    const enabledChanged = prevEnabled !== nextEnabled
+    if (scopeChanged || enabledChanged) {
       this.browse = { step: 0, saved: '', lastSet: null }
       this.picker = null
       this.lastEscape = 0
-      if (this.config.historyEnabled) {
-        // 同一次补丁里已做过迁移：迁移分支已经读写同一份存储并落盘，再 hydrate
-        // 只会把刚迁走的另一侧键重新读回来或覆盖迁移结果。
-        if (!migrated) {
-          this.hydrate()
-          if (this.history.length > 0) this.persistCurrent()
-        }
-      } else {
-        this.history = []
-      }
+    }
+
+    if (!nextEnabled) {
+      this.sessionHistory = []
+      this.history = []
       return
     }
+    if (!prevEnabled && nextEnabled) {
+      this.hydrate()
+      return
+    }
+    if (nextScope === 'global' && prevScope !== 'global') this.importLegacyGlobalIntoSessions()
 
-    if (this.history.length > nextCap) {
-      this.sortAndClamp()
-      this.persistCurrent()
-      // 浏览步进是按旧容量记的：不夹取的话下一步 atStep 会越界返回 -1，
-      // ↓ 分支把空串写回输入框，正在浏览的草稿被清空。
-      this.browse.step = Math.min(this.browse.step, this.history.length)
+    if (this.currentSessionId !== null) {
+      let sessionShrunk = false
+      if (this.sessionHistory.length > nextCap) {
+        this.normalizeSession()
+        sessionShrunk = true
+      }
+      this.history = this.isShared() ? this.buildHistoryView() : this.sessionHistory
+      if (sessionShrunk) {
+        this.persistCurrent()
+        if (!scopeChanged) this.browse.step = Math.min(this.browse.step, this.history.length)
+      }
+    } else {
+      this.history = this.isShared() ? this.buildHistoryView() : []
     }
   }
 
-  /**
-   * 核心排序与容量裁剪中枢：
-   * 1. 仅对同一时间戳下完全重复的事件进行合并（防止并发重复吸收完全同一事件），允许用户在不同时间发出相同提示词；
-   * 2. 严格按毫秒时间戳 time 单调升序排序（最早在前，最新在末尾）；同毫秒时按 seq 升序决胜；
-   * 3. 严格按 maxHistoryItems 容量截断（保留最新的一端）。
-   */
-  private sortAndClamp(): void {
-    if (this.history.length <= 1) return
-
-    // 1. 优先按权威 seq 强去重；当无 seq 时按同一时刻（同文本+同时间戳）合并
-    const deduplicated: HistoryRecord[] = []
-    for (const record of this.history) {
-      // seq 是「单个会话事件日志」的偏移量（dsh-session/lib/types/session.d.ts:90
-      // 明写 always the log length，index.js:563 要求从 0 连续），每会话各自从 0 起。
-      // 跨会话（globalHistory）拿它当全局主键时，A 的 seq=1 会把 B 的 seq=1 吞掉。
-      let dupIdx = !this.config.globalHistory && record.seq !== undefined && record.seq > 0
-        ? deduplicated.findIndex((d) => d.seq !== undefined && d.seq > 0 && d.seq === record.seq)
-        : -1
-
-      // 同文本对齐：同时间戳视为同一事件；回声与乐观条目之间还要求方向与最近。
-      if (dupIdx === -1) {
-        let bestDelta = Number.POSITIVE_INFINITY
-        deduplicated.forEach((d, index) => {
-          if (d.text !== record.text) return
-          if (this.config.globalHistory) {
-            // 全局：只允许同来源合并；来源未知的旧记录仅合并字段完全相同的副本。
-            const bothUnknown = d.sourceSessionId === undefined && record.sourceSessionId === undefined
-            const identicalLegacy = bothUnknown && d.time === record.time && d.seq === record.seq
-            if (!sameSource(d, record) && !identicalLegacy) return
-          }
-          let delta: number
-          if (d.time === record.time) {
-            delta = 0
-          } else if ((d.seq === undefined) !== (record.seq === undefined)) {
-            // 恰好一方是带 seq 的正式回声、另一方是不带 seq 的乐观草稿：
-            // 只允许回声对齐到「时间不晚于它」的乐观条目。没有方向约束时，
-            // 一条旧回声会吞掉后来同文本的真实提交并改掉它的 seq，两次
-            // 提交静默只剩一条。
-            const echoTime = d.seq !== undefined ? d.time : record.time
-            const optimisticTime = d.seq !== undefined ? record.time : d.time
-            if (echoTime < optimisticTime) return
-            delta = Math.abs(d.time - record.time)
-            if (delta > 5000) return
-          } else {
-            return
-          }
-          // 多个候选时取时间差最小的一条：最接近的才是同一对乐观/回声。
-          if (delta < bestDelta) {
-            bestDelta = delta
-            dupIdx = index
-          }
-        })
-      }
-
-      if (dupIdx === -1) {
-        deduplicated.push(record)
-      } else {
-        const existing = deduplicated[dupIdx]
-        if (existing !== undefined) {
-          const mergedSeq = existing.seq ?? record.seq
-          const mergedTime = record.time > 0 ? record.time : existing.time
-          const mergedSource = existing.sourceSessionId ?? record.sourceSessionId
-          deduplicated[dupIdx] = {
-            text: existing.text,
-            time: mergedTime,
-            ...(mergedSeq !== undefined ? { seq: mergedSeq } : {}),
-            ...(mergedSource !== undefined ? { sourceSessionId: mergedSource } : {}),
-          }
-        }
-      }
+  /** 切换会话与工作区上下文：重置瞬态状态机，按当前作用域派生上下键视图 */
+  public switchSession(
+    sessionId: string,
+    workspaceId?: string | null,
+    workspaceSessionIds?: readonly string[],
+  ): void {
+    const nextWorkspaceId = workspaceId !== undefined && workspaceId !== null && workspaceId !== '' ? workspaceId : null
+    const nextMembers = nextWorkspaceId === null || workspaceSessionIds === undefined
+      ? []
+      : [...new Set(workspaceSessionIds.filter((id) => typeof id === 'string' && id !== ''))]
+    const sameMembers = nextMembers.length === this.workspaceSessionIds.length
+      && nextMembers.every((id, index) => id === this.workspaceSessionIds[index])
+    if (!this.detached && this.currentSessionId === sessionId && this.currentWorkspaceId === nextWorkspaceId && sameMembers) {
+      return
     }
-
-    // 2. 严格按时间戳 time 升序排序；时间相同按 seq 升序决胜
-    deduplicated.sort((a, b) => {
-      if (a.time !== b.time) return a.time - b.time
-      return (a.seq ?? 0) - (b.seq ?? 0)
-    })
-
-    const cap = this.config.maxHistoryItems
-    this.history = deduplicated.slice(-cap)
-  }
-
-  /** 切换会话上下文：重置所有瞬态状态机，按单会话/全局模式恢复历史环 */
-  public switchSession(sessionId: string): void {
     this.detached = false
     this.browse = { step: 0, saved: '', lastSet: null }
     this.picker = null
     this.lastEscape = 0
 
     if (!this.config.historyEnabled) {
+      this.currentSessionId = sessionId
+      this.currentWorkspaceId = nextWorkspaceId
+      this.workspaceSessionIds = nextMembers
+      this.sessionHistory = []
       this.history = []
-      this.currentSessionId = sessionId
       return
     }
 
-    if (this.config.globalHistory) {
-      // 全局环与具体会话无关，但必须真的读一次盘。早先这里只设 id 就返回，
-      // 于是「先翻转 globalHistory 再绑定会话」会让历史环永远空着。
-      this.currentSessionId = sessionId
-      this.hydrate()
-      return
-    }
-
-    // 单会话模式：暂存当前会话历史
     if (this.currentSessionId !== null) {
-      this.rememberSession(this.currentSessionId, [...this.history])
+      this.rememberSession(this.currentSessionId, [...this.sessionHistory])
     }
-
     this.currentSessionId = sessionId
-    let sessionRecords = this.sessionHistories.get(sessionId)
-    if (sessionRecords === undefined) {
-      const loaded = [...this.storage.load(sessionId)]
-      const cap = this.config.maxHistoryItems
-      sessionRecords = [...loaded.slice(-cap)]
-      this.rememberSession(sessionId, sessionRecords)
-    }
-    this.history = sessionRecords
-    this.sortAndClamp()
-    if (this.history.length > 0) {
-      this.persistCurrent()
-    }
+    this.currentWorkspaceId = nextWorkspaceId
+    this.workspaceSessionIds = nextMembers
+
+    const cached = this.sessionHistories.get(sessionId)
+    const loaded = cached !== undefined
+      ? [...cached]
+      : sortAndClampRecords(this.storage.load(sessionId), false, this.config.maxHistoryItems)
+    this.sessionHistory = sortAndClampRecords(loaded, false, this.config.maxHistoryItems)
+    this.rememberSession(sessionId, [...this.sessionHistory])
+    this.history = this.isShared() ? this.buildHistoryView() : this.sessionHistory
+    if (this.sessionHistory.length > 0) this.persistCurrent()
   }
 
-  /** 主动录入用户提交的完整长文本（即发即入库、时间戳排序、容量裁剪、本地持久化） */
+  /** 向一个环追加已规范化记录；返回被相邻折叠替换掉的旧共享记录（无则 undefined）。 */
+  private appendToRing(
+    ring: HistoryRecord[],
+    record: HistoryRecord,
+    shared: boolean,
+  ): { next: HistoryRecord[]; replaced?: HistoryRecord | undefined } {
+    const last = ring[ring.length - 1]
+    if (last !== undefined && last.text === record.text && (!shared || sameSource(last, record))) {
+      if (record.time > last.time || (record.seq !== undefined && last.seq === undefined)) {
+        ring[ring.length - 1] = {
+          ...last,
+          time: record.time > last.time ? record.time : last.time,
+          ...(record.seq !== undefined ? { seq: record.seq } : {}),
+          ...(record.sourceSessionId !== undefined ? { sourceSessionId: record.sourceSessionId } : {}),
+          ...(record.sourceWorkspaceId !== undefined ? { sourceWorkspaceId: record.sourceWorkspaceId } : {}),
+        }
+        return { next: ring, replaced: shared ? last : undefined }
+      }
+      return { next: ring }
+    }
+    ring.push(record)
+    return { next: ring }
+  }
+
+  /** 主动录入用户提交的完整长文本（即发即入库、时间戳排序、本地双环持久化） */
   public recordPrompt(text: string, time?: number, seq?: number): void {
     if (!this.config.historyEnabled) return
     if (this.detached) return
@@ -708,122 +902,79 @@ export class PromptHistoryEngine {
     // 入库一律写规范化后的 trimmed：宿主回声是 trim 过的（nodes.ts 的
     // extractedText.trim()），写原始 draft（含尾随换行）会让同一条提示词
     // 变成「带换行」与「不带换行」两条并存，回声永远对不上。
-    // 全局记录附来源会话标识：seq 是单会话事件日志偏移，跨会话同文/同 seq
-    // 不能互相当作同一事件。
-    const sourceSessionId = this.config.globalHistory ? (this.currentSessionId ?? undefined) : undefined
-    const record: HistoryRecord = {
+    const base: HistoryRecord = {
       text: trimmed,
       time: recordTime,
       ...(seq !== undefined ? { seq } : {}),
-      ...(sourceSessionId !== undefined ? { sourceSessionId } : {}),
     }
+    const cap = this.config.maxHistoryItems
 
-    // Claude Code 规范：连续相同提示词提交折叠去重（无论间隔多久只留最新一条）。
-    // 全局模式下只折叠同一来源会话的相邻同文，跨会话同文各自保留。
-    const last = this.history[this.history.length - 1]
-    if (last !== undefined && last.text === trimmed
-      && (!this.config.globalHistory || sameSource(last, record))) {
-      if (recordTime > last.time || (seq !== undefined && last.seq === undefined)) {
-        this.history[this.history.length - 1] = {
-          ...last,
-          time: recordTime > last.time ? recordTime : last.time,
-          ...(seq !== undefined ? { seq } : {}),
-        }
-        // 全局折叠替换了盘上的旧时间版本：写盘时剔除它，避免刷新后旧版本复活。
-        this.persistCurrent(this.config.globalHistory ? last : undefined)
-      }
-      return
-    }
-
-    this.history.push(record)
-    this.sortAndClamp()
+    // 会话日志是唯一真源：双击 Esc / Ctrl+R 搜索只看这一份，共享视图由它派生。
+    this.sessionHistory = sortAndClampRecords(this.appendToRing(this.sessionHistory, base, false).next, false, cap)
+    this.history = this.isShared() ? this.buildHistoryView() : this.sessionHistory
     this.persistCurrent()
   }
 
   /**
-   * 周期性增量旧消息补充中枢：
-   * 无论旧消息是滚动加载还是异步回声，增量补充未记录条目并按时间戳单调升序严格对齐。
-   * @returns 是否产生了实际新增或时序更新
+   * 把一批宿主消息融合进一个环。
+   *
+   * shared=false 是当前会话私环（seq 绝对唯一）；shared=true 是工作区/全局共享环
+   * （seq 只在来源会话内唯一，跨来源只合并字段完全相同的旧记录）。
+   * 回声护栏按当前会话与消息时间匹配，私有/共享两次调用中先消费者抑制、后调用者
+   * 看到已登记身份同样跳过，不会让被忽略提示词从任一环漏入。
    */
-  public supplementMessages(
+  private supplementInto(
+    records: readonly HistoryRecord[],
     messages: ReadonlyArray<{ seq: number; text: string | null; time: number; leadingSpace?: boolean }>,
-  ): boolean {
-    if (!this.config.historyEnabled || messages.length === 0) return false
-    if (this.detached) return false
-    const ignoreSpace = this.config.ignoreLeadingSpace ?? false
-    const msgSource = this.config.globalHistory ? (this.currentSessionId ?? undefined) : undefined
+    shared: boolean,
+  ): { ring: HistoryRecord[]; mutated: boolean } {
+    let ring = [...records]
+    const ignoreSpace = this.config.ignoreLeadingSpace
+    const msgSource = shared ? (this.currentSessionId ?? undefined) : undefined
     let mutated = false
-
-    // 每次巡检/回声到达都先与持久护栏合并：既覆盖刷新/多标签页，也让迟到的
-    // 旧消息回放仍能命中提交时留下的指纹（是否命中由消息时间的 ±10 秒窗口决定）。
     if (ignoreSpace) this.loadEchoGuard()
 
     for (const msg of messages) {
       if (msg.text === null || msg.text.trim() === '') continue
-      // 前导空格要读原始文本的标志位。msg.text 已是 trim 后的正文，
-      // 对它做 startsWith(' ') 恒为 false，等于隐私约定完全失效。
-      // 同时保留对旧形态（调用方直接给带空格的 text）的识别，避免外部
-      // 传老形状对象时隐私守卫突然失灵。
       if (ignoreSpace && (msg.leadingSpace === true || msg.text.startsWith(' '))) continue
-      // 回声路径：提交时按原始草稿拦下了，但宿主发送前已 trimStart，
-      // 这里的 leadingSpace 恒为 false。窗口内命中同一文本指纹时跳过，
-      // 并登记事件身份，防止巡检反复回放把它重新入库。
       if (ignoreSpace && (this.isSuppressedSeq(msg.seq) || this.consumeIgnoredEcho(msg.text, msg.seq, msg.time))) continue
 
       // 0. 幂等短路：同 seq 同文本就是同一个事件，环里已有则直接跳过。
-      //    没有它时，globalHistory 模式跳过 seq 匹配、双 seq 文本又拒绝合并，
-      //    同一条消息会在每次 1.5 秒巡检里被反复 push，触发整环重写 localStorage。
-      if (msg.seq > 0 && this.history.some((h) => h.seq === msg.seq && h.text === msg.text
-        && (!this.config.globalHistory || (msgSource !== undefined
+      if (msg.seq > 0 && ring.some((h) => h.seq === msg.seq && h.text === msg.text
+        && (!shared || (msgSource !== undefined
           ? h.sourceSessionId === msgSource
           : h.sourceSessionId === undefined && (msg.time <= 0 || h.time === msg.time))))) continue
 
-      // 1. 优先按权威序号 seq 匹配（单会话中 seq > 0 是绝对唯一真源）。
-      //    globalHistory 下 seq 只在同一来源会话内唯一，必须同来源才算同一事件。
+      // 1. 优先按权威序号 seq 匹配（单会话中 seq > 0 是绝对唯一真源）；
+      //    共享环里 seq 只在同一来源会话内唯一，必须同来源才算同一事件。
       let existingIndex = msg.seq > 0
-        ? this.history.findIndex((h) => h.seq === msg.seq
-            && (!this.config.globalHistory || (msgSource !== undefined && h.sourceSessionId === msgSource)))
+        ? ring.findIndex((h) => h.seq === msg.seq
+            && (!shared || (msgSource !== undefined && h.sourceSessionId === msgSource)))
         : -1
 
-      // 2. 若未按 seq 命中，尝试与相同文本的已有记录对齐（处理本地乐观入库条目或同时间事件）。
-      //    多候选取时间差最小者：带 seq 的回声只能对齐到时间不晚于它的乐观条目，
-      //    否则两次不同时刻的真实提交会被并成一条并改掉 seq。
+      // 2. 若未按 seq 命中，尝试与相同文本的已有记录对齐（乐观条目或同时间事件）。
       if (existingIndex === -1) {
         let bestDelta = Number.POSITIVE_INFINITY
         let staleEcho = false
-        for (let index = 0; index < this.history.length; index += 1) {
-          const h = this.history[index]
-          // 文本对齐用回声等价：宿主会在引号块两侧插入 Markdown 分隔空行，
-          // 草稿投影没有它，逐字比较会让同一条提示词留下两条。
+        for (let index = 0; index < ring.length; index += 1) {
+          const h = ring[index]
           if (h === undefined || !sameEchoText(h.text, msg.text)) continue
-          // 全局模式下只有同来源会话才允许按文本/时间对齐；不同来源或来源未知绝不合并。
-          if (this.config.globalHistory && (msgSource === undefined || h.sourceSessionId !== msgSource)) continue
-          // 单会话双方都是正式回声：更早或同刻但序号不同的同文回声必是已被折叠/
-          // 已消费旧事件的回放（PH-A-03），命中即视为已消费，不受 5 秒窗口限制，
-          // 不更新任何条目的 seq/time。全局模式不启用，避免跨会话同文被吞。
-          if (!this.config.globalHistory && h.seq !== undefined && msg.seq > 0
+          if (shared && (msgSource === undefined || h.sourceSessionId !== msgSource)) continue
+          if (!shared && h.seq !== undefined && msg.seq > 0
             && h.seq !== msg.seq && msg.time > 0 && h.time > 0 && msg.time <= h.time) {
             staleEcho = true
             continue
           }
           let delta: number
           if (msg.time === 0 || h.time === 0) {
-            // 无时间戳的旧记录无法比较先后：按同一事件处理（保持旧语义）。
             delta = 0
           } else if (h.seq !== undefined && msg.seq > 0) {
-            // 双方都是正式回声：同序号，或时间相邻（5秒内）视为同一条目。
-            // 宿主的正式回声可能带着新序号迟到（如连续重复提交折叠后），
-            // 不能因为序号不同就另立一条，否则旧回声会命中折叠条目的旧 seq
-            // 并把时间戳改回去。
             if (h.seq !== msg.seq && Math.abs(h.time - msg.time) > 5000) continue
             delta = h.seq === msg.seq ? 0 : Math.abs(h.time - msg.time)
           } else if (h.seq === undefined && msg.seq <= 0) {
-            // 双方都是乐观条目：5 秒内同文本视为同一事件。
             delta = Math.abs(h.time - msg.time)
             if (delta > 5000) continue
           } else {
-            // 一方是带 seq 的回声、另一方是乐观条目：只允许回声对齐到
-            // 时间不晚于它的乐观条目。
             const echoTime = h.seq !== undefined ? h.time : msg.time
             const optimisticTime = h.seq !== undefined ? msg.time : h.time
             if (echoTime < optimisticTime) continue
@@ -835,47 +986,43 @@ export class PromptHistoryEngine {
             existingIndex = index
           }
         }
-        // 存在更晚的同文正式回声：这条更早的回声已被折叠/消费，整条忽略。
         if (staleEcho) continue
       }
 
       if (existingIndex === -1) {
-        // 全新条目：确定持久化时间戳（若宿主给出 > 0 则用宿主时间，否则用当前时钟）
         const msgTime = msg.time > 0 ? msg.time : this.clock.wallClockNow()
-        this.history.push({
+        ring.push({
           text: msg.text,
           time: msgTime,
           ...(msg.seq > 0 ? { seq: msg.seq } : {}),
-          ...(msgSource !== undefined ? { sourceSessionId: msgSource } : {}),
+          ...(shared && msgSource !== undefined ? { sourceSessionId: msgSource } : {}),
+          ...(shared && this.currentWorkspaceId !== null && this.currentWorkspaceId !== ''
+            ? { sourceWorkspaceId: this.currentWorkspaceId }
+            : {}),
         })
         mutated = true
       } else {
-        // 已有条目：执行融合与字段更新
-        const existing = this.history[existingIndex]
+        const existing = ring[existingIndex]
         if (existing !== undefined) {
           let itemUpdated = false
           let nextSeq = existing.seq
           let nextTime = existing.time
-
-          // 时间只前进：巡检会反复回放旧事件，绝不把较新的折叠时间戳改回旧值。
           if (msg.time > 0 && msg.time > existing.time) {
             nextTime = msg.time
             itemUpdated = true
           }
-          // 序号只在更权威时采纳：本地条目还没有 seq，或回声本身更新（时间更大）。
-          // 旧回声（更旧）既不覆盖时间，也不覆盖已采纳的较新 seq。
           if (msg.seq > 0 && msg.seq !== existing.seq
             && (existing.seq === undefined || msg.time > existing.time)) {
             nextSeq = msg.seq
             itemUpdated = true
           }
-
           if (itemUpdated) {
-            this.history[existingIndex] = {
+            ring[existingIndex] = {
               text: existing.text,
               time: nextTime,
               ...(nextSeq !== undefined ? { seq: nextSeq } : {}),
               ...(existing.sourceSessionId !== undefined ? { sourceSessionId: existing.sourceSessionId } : {}),
+              ...(existing.sourceWorkspaceId !== undefined ? { sourceWorkspaceId: existing.sourceWorkspaceId } : {}),
             }
             mutated = true
           }
@@ -883,11 +1030,21 @@ export class PromptHistoryEngine {
       }
     }
 
-    if (mutated) {
-      this.sortAndClamp()
-      this.persistCurrent()
-    }
-    return mutated
+    if (mutated) ring = sortAndClampRecords(ring, shared, this.config.maxHistoryItems)
+    return { ring, mutated }
+  }
+
+  public supplementMessages(
+    messages: ReadonlyArray<{ seq: number; text: string | null; time: number; leadingSpace?: boolean }>,
+  ): boolean {
+    if (!this.config.historyEnabled || messages.length === 0) return false
+    if (this.detached) return false
+    const sessionResult = this.supplementInto(this.sessionHistory, messages, false)
+    this.sessionHistory = sessionResult.ring
+    // 共享视图实时从会话日志重算：另一个会话刚写入磁盘的日志也能在下一次巡检后看到。
+    this.history = this.isShared() ? this.buildHistoryView() : this.sessionHistory
+    if (sessionResult.mutated) this.persistCurrent()
+    return sessionResult.mutated
   }
 
   /**
@@ -982,12 +1139,17 @@ export class PromptHistoryEngine {
     if (this.currentSessionId === sessionId) {
       this.detached = true
       this.history = []
+      this.sessionHistory = []
+      this.currentWorkspaceId = null
+      this.workspaceSessionIds = []
       // 解绑当前会话：删除后宿主仍可能补发迟到回声，1.5 秒巡检也会再喂一次
       // 消息。persistCurrent 只写 currentSessionId 指向的键，解绑后这些迟到
       // 输入就不会把刚删掉的会话历史重新写回去。
       this.currentSessionId = null
       this.browse = { step: 0, saved: '', lastSet: null }
       this.picker = null
+    } else if (this.isShared()) {
+      this.history = this.buildHistoryView()
     }
   }
 
@@ -1012,89 +1174,6 @@ export class PromptHistoryEngine {
       }
       this.sessionHistories.delete(oldest)
     }
-  }
-
-  /**
-   * 统一将当前活跃历史落盘到对应的全局或会话 Storage；返回写入是否成功。
-   * excludeFromDisk 只用于全局折叠替换：把被替换的盘上旧版本从合并基础里剔除。
-   */
-  private persistCurrent(excludeFromDisk?: HistoryRecord): boolean {
-    if (this.config.globalHistory) {
-      // 全局键是多实例共享的单份存储，而每个 InputHistory 实例各有一个引擎：
-      // 直接整环覆盖会把别的实例自 hydrate 之后新增的记录抹掉（主会话与侧栏
-      // 子会话并存时刷新后永久缺失）。写入前先读盘，把盘上记录与内存环按同一
-      // 事件合并；不改 this.history，浏览与搜索下标保持原样。
-      const disk = this.storage.load()
-      const base = excludeFromDisk === undefined
-        ? disk
-        : disk.filter((record) => !(record.text === excludeFromDisk.text
-            && record.time === excludeFromDisk.time
-            && record.seq === excludeFromDisk.seq
-            && record.sourceSessionId === excludeFromDisk.sourceSessionId))
-      const merged = this.mergeGlobalRecords(base, this.history)
-      // 写的是全局键，但当前会话键仍要保命：它存的 per-session seq 真值
-      // 在切回单会话模式时还要用，不能被本轮淘汰顺手删掉。
-      return this.storage.save(merged, undefined, this.currentSessionId ?? undefined) !== false
-    }
-    if (this.currentSessionId !== null) {
-      this.rememberSession(this.currentSessionId, [...this.history])
-      return this.storage.save(this.history, this.currentSessionId) !== false
-    }
-    // 解绑后的未落盘状态必须如实报告失败；初始未绑定（detached=false）保持旧语义。
-    return !this.detached
-  }
-
-  /**
-   * 合并全局键上的盘上记录与内存环，供多实例共享存储时写入。
-   *
-   * 同一事件只保留一条：双方都有真值 seq 且文本相同时按 seq 判定（seq 仍是
-   * 每会话偏移量，所以文本不同绝不合并，避免 S1 跨会话串台回归）；否则按
-   * 「同文本 + 同时间」，以及乐观条目与带 seq 回声的 5 秒对齐，与
-   * sortAndClamp 的全局语义一致。合并结果按时间升序裁剪到容量上限。
-   */
-  private mergeGlobalRecords(
-    disk: readonly HistoryRecord[],
-    memory: readonly HistoryRecord[],
-  ): HistoryRecord[] {
-    const sameEvent = (a: HistoryRecord, b: HistoryRecord): boolean => {
-      if (a.text !== b.text) return false
-      if (a.sourceSessionId === undefined || b.sourceSessionId === undefined) {
-        // 来源未知的旧记录只合并字段完全相同的副本，绝不按裸 seq 或时间邻近合并。
-        return a.sourceSessionId === b.sourceSessionId && a.time === b.time && a.seq === b.seq
-      }
-      if (a.sourceSessionId !== b.sourceSessionId) return false
-      if (a.seq !== undefined && b.seq !== undefined && a.seq > 0 && b.seq > 0) {
-        return a.seq === b.seq
-      }
-      if (a.time === b.time) return true
-      const oneOptimistic = (a.seq === undefined) !== (b.seq === undefined)
-      return oneOptimistic && Math.abs(a.time - b.time) <= 5000
-    }
-
-    const merged: HistoryRecord[] = []
-    for (const record of [...disk, ...memory]) {
-      const index = merged.findIndex((existing) => sameEvent(existing, record))
-      if (index === -1) {
-        merged.push(record)
-        continue
-      }
-      const existing = merged[index]
-      if (existing === undefined) continue
-      const seq = existing.seq ?? record.seq
-      const sourceSessionId = existing.sourceSessionId ?? record.sourceSessionId
-      merged[index] = {
-        text: existing.text,
-        time: Math.max(existing.time, record.time),
-        ...(seq !== undefined ? { seq } : {}),
-        ...(sourceSessionId !== undefined ? { sourceSessionId } : {}),
-      }
-    }
-
-    merged.sort((a, b) => {
-      if (a.time !== b.time) return a.time - b.time
-      return (a.seq ?? 0) - (b.seq ?? 0)
-    })
-    return merged.slice(-this.config.maxHistoryItems)
   }
 
   /** 吸收宿主消息流（委托给增量补充中枢） */
@@ -1177,7 +1256,7 @@ export class PromptHistoryEngine {
 
     // Claude Code 规范：Ctrl+R 唤起交互式反向历史搜索
     if (isCtrlR) {
-      if (this.history.length === 0) return { handled: true, action: { type: 'none' } }
+      if (this.sessionHistory.length === 0) return { handled: true, action: { type: 'none' } }
       return { handled: true, action: this.openSearch(ctx.currentDraft) }
     }
 
@@ -1207,7 +1286,7 @@ export class PromptHistoryEngine {
         // 第一次 Esc：记时并不拦截，提示再按一次
         this.lastEscape = now
         return { handled: false, action: { type: 'flash-hint', hintKey: 'esc.again' } }
-      } else if (this.history.length > 0) {
+      } else if (this.sessionHistory.length > 0) {
         // 分支 2：空草稿双击唤起历史列表
         if (doubled) {
           this.lastEscape = 0
@@ -1315,12 +1394,12 @@ export class PromptHistoryEngine {
     const sameSource = (entry: HistoryRecord): boolean =>
       published.sourceSessionId === undefined || entry.sourceSessionId === published.sourceSessionId
     let target = published.seq !== undefined && published.seq > 0
-      ? this.history.find((entry) => entry.seq === published.seq && sameSource(entry))
+      ? this.sessionHistory.find((entry) => entry.seq === published.seq && sameSource(entry))
       : undefined
     // seq 被改写（或原条目本就没有 seq）时退化为按文本回查，同文本多条取最新一条；
     // 有来源标识时限定同来源，避免全局模式下采纳到别的会话的同文条目。
     if (target === undefined) {
-      const candidates = this.history.filter((entry) => entry.text === published.text && sameSource(entry))
+      const candidates = this.sessionHistory.filter((entry) => entry.text === published.text && sameSource(entry))
       target = candidates[candidates.length - 1]
     }
     // 条目已被彻底删除：与 cancelSearch 一致恢复打开面板时的 origin 草稿，
@@ -1347,7 +1426,7 @@ export class PromptHistoryEngine {
     // history 下标且已是最新优先（见 history-model.ts 的约定与测试）。
     // 不要再先 reverse 再换算回来：双重反转会把列表变回最旧优先，
     // 默认高亮与 Enter 采纳就会落到最旧一条，与设计文档和 README 相反。
-    const strings = this.history.map((e) => e.text)
+    const strings = this.sessionHistory.map((e) => e.text)
     const hits = this.config.fuzzyMatch ? fuzzyMatchesOf(strings, query) : matchesOf(strings, query)
     // 高亮夹在「实际可见行」内：浮层最多渲染 SEARCH_VIEW_LIMIT 行，
     // 未夹取的下标会指向没渲染的行，aria-selected 与 Enter 采纳随之分叉。
@@ -1356,7 +1435,7 @@ export class PromptHistoryEngine {
       query,
       highlight,
       hits,
-      entries: this.history,
+      entries: this.sessionHistory,
       total: hits.length,
     }
   }
@@ -1370,29 +1449,14 @@ export class PromptHistoryEngine {
     // 两条几乎相同的记录，搜索与上翻都重复。
     const trimmed = text.trim()
     if (trimmed === '') return
-    const globalOn = this.config.globalHistory
     const cap = this.config.maxHistoryItems
+    const base: HistoryRecord = { text: trimmed, time: this.clock.wallClockNow() }
 
-    if (globalOn
-      ? !this.history.some((e) => e.text === trimmed)
-      : this.history[this.history.length - 1]?.text !== trimmed) {
-      const sourceSessionId = globalOn ? (this.currentSessionId ?? undefined) : undefined
-      this.history.push({
-        text: trimmed,
-        time: this.clock.wallClockNow(),
-        ...(sourceSessionId !== undefined ? { sourceSessionId } : {}),
-      })
+    if (this.sessionHistory[this.sessionHistory.length - 1]?.text !== trimmed) {
+      this.sessionHistory.push(base)
     }
-    if (this.history.length > cap) {
-      this.history.splice(0, this.history.length - cap)
-    }
-    // 统一走 persistCurrent：它按 globalHistory 分流到全局键或会话键，
-    // 并同步 sessionHistories。
-    //
-    // 早先这里只写 `if (globalOn) storage.save(...)`，于是默认配置
-    // （globalHistory: false）下，双击 Esc 存下的草稿只活在内存里——
-    // 刷新页面或切走会话再切回来就永久消失。用户主动按快捷键保存的内容
-    // 静默丢失，且界面有反馈、不报错。
+    this.sessionHistory = sortAndClampRecords(this.sessionHistory, false, cap)
+    this.history = this.isShared() ? this.buildHistoryView() : this.sessionHistory
     this.persistCurrent()
   }
 }

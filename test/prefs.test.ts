@@ -4,7 +4,7 @@ import {
   DEFAULT_PREFS, MAX_HISTORY_MAX, MAX_HISTORY_MIN, normalizePrefs, parseLegacyPrefs,
   planLegacyMigration, prefsOps, draftDiffOps, prefsEqual, historyLimitChoices,
   analyzeConfigHealth, extractValidConfig, generateHealingOps, safeParseAndExtract,
-  userOverrideUnsetOps, normalizeMaxHistoryItems,
+  userOverrideUnsetOps, normalizeMaxHistoryItems, presetMatches, presetDiffOps,
   bindHostForm, getPrefs, subscribePrefs, subscribePrefsNow,
   type PluginPrefs,
 } from '../src/client/prefs.ts'
@@ -26,12 +26,28 @@ test('uses defaults for an empty legacy value', () => {
   assert.deepEqual(parseLegacyPrefs(undefined), DEFAULT_PREFS)
 })
 
-test('globalHistory 默认关闭：空配置、损坏旧载荷与缺失字段都回退到仅会话可见', () => {
+test('默认上下键历史按同一工作区共享，globalHistory 镜像保持关闭', () => {
+  assert.equal(DEFAULT_PREFS.historyScope, 'workspace')
   assert.equal(DEFAULT_PREFS.globalHistory, false)
+  assert.equal(normalizePrefs({}).historyScope, 'workspace')
   assert.equal(normalizePrefs({}).globalHistory, false)
   assert.equal(normalizePrefs({ globalHistory: 'yes' }).globalHistory, false)
+  assert.equal(normalizePrefs({ globalHistory: 'yes' }).historyScope, 'workspace')
   assert.equal(parseLegacyPrefs('{broken').globalHistory, false)
   assert.equal(parseLegacyPrefs(JSON.stringify({ rightClickPaste: false })).globalHistory, false)
+})
+
+test('historyScope 三态与旧 globalHistory 兼容迁移', () => {
+  assert.equal(normalizePrefs({ historyScope: 'session' }).historyScope, 'session')
+  assert.equal(normalizePrefs({ historyScope: 'workspace' }).historyScope, 'workspace')
+  assert.equal(normalizePrefs({ historyScope: 'global' }).globalHistory, true)
+  assert.equal(normalizePrefs({ historyScope: 'bogus' }).historyScope, 'workspace')
+  // 旧版显式开过全局：即便新字段缺失或仍是组合默认 workspace，也迁移为 global。
+  assert.equal(normalizePrefs({ globalHistory: true }).historyScope, 'global')
+  assert.equal(normalizePrefs({ historyScope: 'workspace', globalHistory: true }).historyScope, 'global')
+  // 用户在设置卡切到 session 后旧镜像即使残留 true，也以显式新值为准。
+  assert.equal(normalizePrefs({ historyScope: 'session', globalHistory: true }).historyScope, 'session')
+  assert.equal(normalizePrefs({ historyScope: 'session', globalHistory: true }).globalHistory, false)
 })
 
 test('migrates valid fields independently and maps copyOnSelect', () => {
@@ -47,6 +63,7 @@ test('migrates valid fields independently and maps copyOnSelect', () => {
     maxHistoryItems: 100,
     relativeTime: true,
     fuzzyMatch: true,
+    historyScope: 'global',
     globalHistory: true,
     ignoreLeadingSpace: false,
   } satisfies PluginPrefs)
@@ -117,6 +134,7 @@ test('normalizes a host value field by field without inheriting copyOnSelect', (
     maxHistoryItems: 100,
     relativeTime: true,
     fuzzyMatch: true,
+    historyScope: 'workspace',
     globalHistory: false,
     ignoreLeadingSpace: false,
   } satisfies PluginPrefs)
@@ -131,7 +149,7 @@ test('normalizes non-object host values to the defaults', () => {
 test('writes every field as one set operation in a fixed order', () => {
   assert.deepEqual(prefsOps({
     copyMode: 'off', rightClickPaste: false, historyEnabled: false, doubleEsc: false,
-    maxHistoryItems: 50, relativeTime: false, fuzzyMatch: false, globalHistory: true,
+    maxHistoryItems: 50, relativeTime: false, fuzzyMatch: false, historyScope: 'global', globalHistory: true,
     ignoreLeadingSpace: false,
   }), [
     { op: 'set', path: ['copyMode'], value: 'off' },
@@ -141,6 +159,7 @@ test('writes every field as one set operation in a fixed order', () => {
     { op: 'set', path: ['maxHistoryItems'], value: 50 },
     { op: 'set', path: ['relativeTime'], value: false },
     { op: 'set', path: ['fuzzyMatch'], value: false },
+    { op: 'set', path: ['historyScope'], value: 'global' },
     { op: 'set', path: ['globalHistory'], value: true },
     { op: 'set', path: ['ignoreLeadingSpace'], value: false },
   ])
@@ -156,6 +175,7 @@ test('plans one-time migration only while the host has no user layer', () => {
     { op: 'set', path: ['maxHistoryItems'], value: 100 },
     { op: 'set', path: ['relativeTime'], value: true },
     { op: 'set', path: ['fuzzyMatch'], value: true },
+    { op: 'set', path: ['historyScope'], value: 'workspace' },
     { op: 'set', path: ['globalHistory'], value: false },
     { op: 'set', path: ['ignoreLeadingSpace'], value: false },
   ])
@@ -175,6 +195,7 @@ test('treats an empty user layer as never written', () => {
     { op: 'set', path: ['maxHistoryItems'], value: 100 },
     { op: 'set', path: ['relativeTime'], value: true },
     { op: 'set', path: ['fuzzyMatch'], value: true },
+    { op: 'set', path: ['historyScope'], value: 'global' },
     { op: 'set', path: ['globalHistory'], value: true },
     { op: 'set', path: ['ignoreLeadingSpace'], value: false },
   ])
@@ -194,7 +215,7 @@ test('refuses to migrate unparsable or non-object legacy payloads', () => {
 test('writes only the changed fields between draft and current', () => {
   const current: PluginPrefs = {
     copyMode: 'toolbar', rightClickPaste: true, historyEnabled: true, doubleEsc: true,
-    maxHistoryItems: 100, relativeTime: true, fuzzyMatch: true, globalHistory: false,
+    maxHistoryItems: 100, relativeTime: true, fuzzyMatch: true, historyScope: 'workspace', globalHistory: false,
     ignoreLeadingSpace: false,
   }
   const draft: PluginPrefs = { ...current, copyMode: 'auto', historyEnabled: false }
@@ -207,7 +228,7 @@ test('writes only the changed fields between draft and current', () => {
 test('draftDiffOps returns nothing when the draft equals the current value', () => {
   const current: PluginPrefs = {
     copyMode: 'off', rightClickPaste: false, historyEnabled: false, doubleEsc: false,
-    maxHistoryItems: 50, relativeTime: false, fuzzyMatch: false, globalHistory: true,
+    maxHistoryItems: 50, relativeTime: false, fuzzyMatch: false, historyScope: 'global', globalHistory: true,
     ignoreLeadingSpace: false,
   }
   assert.deepEqual(draftDiffOps(current, current), [])
@@ -216,11 +237,21 @@ test('draftDiffOps returns nothing when the draft equals the current value', () 
 test('prefsEqual compares every field', () => {
   const a: PluginPrefs = {
     copyMode: 'toolbar', rightClickPaste: true, historyEnabled: true, doubleEsc: true,
-    maxHistoryItems: 100, relativeTime: true, fuzzyMatch: true, globalHistory: false,
+    maxHistoryItems: 100, relativeTime: true, fuzzyMatch: true, historyScope: 'workspace', globalHistory: false,
     ignoreLeadingSpace: false,
   }
   assert.equal(prefsEqual(a, { ...a }), true)
   assert.equal(prefsEqual(a, { ...a, globalHistory: true }), false)
+  assert.equal(prefsEqual(a, { ...a, historyScope: 'session' }), false)
+})
+
+test('预设匹配与差量只覆盖体验字段：不覆盖或抹掉 historyScope', () => {
+  const preset: PluginPrefs = { ...DEFAULT_PREFS, copyMode: 'off' }
+  const user: PluginPrefs = { ...preset, historyScope: 'global', globalHistory: true }
+  assert.equal(presetMatches(user, preset), true, '命中预设不因历史范围不同而失效')
+  assert.deepEqual(presetDiffOps(preset, user), [], '体验字段相同时预设不发任何覆盖范围的写入')
+  const changed: PluginPrefs = { ...preset, historyScope: 'session', globalHistory: false, relativeTime: false }
+  assert.deepEqual(presetDiffOps(preset, changed), [{ op: 'set', path: ['relativeTime'], value: true }])
 })
 
 test('analyzeConfigHealth reports healthy for a complete valid config', () => {
@@ -232,6 +263,7 @@ test('analyzeConfigHealth reports healthy for a complete valid config', () => {
     maxHistoryItems: 100,
     relativeTime: true,
     fuzzyMatch: true,
+    historyScope: 'workspace',
     globalHistory: false,
     ignoreLeadingSpace: false,
   })
@@ -293,13 +325,13 @@ test('extractValidConfig migrates legacy copyOnSelect when copyMode is missing',
   assert.equal(result.prefs.copyMode, 'auto')
 })
 
-test('generateHealingOps 只产出 9 条 set，不产出 unset', () => {
+test('generateHealingOps 只产出 10 条 set，不产出 unset', () => {
   const cleanPrefs: PluginPrefs = { ...DEFAULT_PREFS, copyMode: 'auto' }
   const ops = generateHealingOps(cleanPrefs)
 
   // 宿主投影过的 user 层只含 schema 字段；对非 schema 键发 unset 会被
   // 宿主以 not volatile 拒绝，整批自愈反而失败。
-  assert.equal(ops.length, 9)
+  assert.equal(ops.length, 10)
   assert.equal(ops.every(op => op.op === 'set'), true)
   const copyModeOp = ops.find(op => op.path[0] === 'copyMode')
   assert.equal(copyModeOp?.op === 'set' ? copyModeOp.value : undefined, 'auto')

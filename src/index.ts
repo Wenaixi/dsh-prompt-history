@@ -30,7 +30,9 @@ export interface Config {
   relativeTime: boolean
   /** 历史列表过滤是否允许字符子序列模糊匹配。 */
   fuzzyMatch: boolean
-  /** 是否显式开启跨会话共享；默认关闭，仅当前会话可见。 */
+  /** 上下键历史作用域：session 仅当前会话 / workspace 同一工作区（默认）/ global 所有会话。 */
+  historyScope: 'session' | 'workspace' | 'global'
+  /** 旧版布尔开关的兼容镜像：等于 historyScope === 'global'；新配置请写 historyScope。 */
   globalHistory: boolean
   /** 以空格开头的提示词不记录入历史（对齐 Bash ignorespace）。 */
   ignoreLeadingSpace: boolean
@@ -51,6 +53,7 @@ export const Config = z.object({
   maxHistoryItems: z.natural().min(10).max(1000).default(100).volatile(),
   relativeTime: z.boolean().default(true).volatile(),
   fuzzyMatch: z.boolean().default(true).volatile(),
+  historyScope: z.union(['session', 'workspace', 'global']).default('workspace').volatile(),
   globalHistory: z.boolean().default(false).volatile(),
   ignoreLeadingSpace: z.boolean().default(false).volatile(),
 })

@@ -8,7 +8,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { SettingsCardController } from '../src/client/card-controller.ts'
-import { DEFAULT_PREFS, draftDiffOps, fullSetOps, type PrefOp, type PluginPrefs } from '../src/client/prefs.ts'
+import { DEFAULT_PREFS, draftDiffOps, fullSetOps, presetDiffOps, type PrefOp, type PluginPrefs } from '../src/client/prefs.ts'
 
 /** 记录 mutate 收到的每一批操作；默认全部接受，数组按批次依次给出结果。 */
 function fakeForm(user: unknown, value: PluginPrefs = { ...DEFAULT_PREFS }, accepted: boolean | boolean[] = true): {
@@ -49,7 +49,7 @@ function fakeForm(user: unknown, value: PluginPrefs = { ...DEFAULT_PREFS }, acce
   }
 }
 
-test('resetAll：user 层 9 字段全等于默认值时仍提交 9 条 unset', () => {
+test('resetAll：user 层 10 字段全等于默认值时仍提交 10 条 unset', () => {
   // 宿主把「字段存在于 user 层」当作显式覆盖，值等于默认值也不例外。
   // 只写差异字段的旧实现这里会提交 0 条，覆盖永远撤不掉。
   const { form, writes } = fakeForm({ ...DEFAULT_PREFS })
@@ -57,11 +57,11 @@ test('resetAll：user 层 9 字段全等于默认值时仍提交 9 条 unset', (
   controller.resetAll()
 
   assert.equal(writes.length, 1)
-  assert.equal(writes[0]?.length, 9)
+  assert.equal(writes[0]?.length, 10)
   assert.equal(writes[0]?.every((op) => op.op === 'unset'), true)
   assert.deepEqual(writes[0]?.map((op) => op.path[0]), [
     'copyMode', 'rightClickPaste', 'historyEnabled', 'doubleEsc',
-    'maxHistoryItems', 'relativeTime', 'fuzzyMatch', 'globalHistory',
+    'maxHistoryItems', 'relativeTime', 'fuzzyMatch', 'historyScope', 'globalHistory',
     'ignoreLeadingSpace',
   ])
   controller.dispose()
@@ -88,7 +88,7 @@ test('resetAll：user 层为空时不提交任何写入', () => {
   controller.dispose()
 })
 
-test('healAndRegenerate：只提交 9 条 set，绝不提交 unset', async () => {
+test('healAndRegenerate：只提交 10 条 set，绝不提交 unset', async () => {
   // 宿主 user 层已被投影，只含 schema 字段；对其它键发 unset 会被拒绝。
   const { form, writes } = fakeForm({ tocVisible: true }, { ...DEFAULT_PREFS, maxHistoryItems: 500 })
   const controller = new SettingsCardController(form as never)
@@ -96,7 +96,7 @@ test('healAndRegenerate：只提交 9 条 set，绝不提交 unset', async () =>
 
   assert.equal(ok, true)
   assert.equal(writes.length, 1)
-  assert.equal(writes[0]?.length, 9)
+  assert.equal(writes[0]?.length, 10)
   assert.equal(writes[0]?.every((op) => op.op === 'set'), true)
   const maxOp = writes[0]?.find((op) => op.path[0] === 'maxHistoryItems')
   assert.equal(maxOp?.op === 'set' ? maxOp.value : undefined, 500, '有效值必须被保留')
@@ -261,7 +261,7 @@ test('构造控制器不写宿主；首次编辑先迁移旧配置、再单独�
 
     assert.equal(writes.length, 2, '迁移与本次编辑必须是两次排队写入')
     const migration = writes[0]!
-    assert.equal(migration.length, 9, '第一批只写迁移的 9 个字段')
+    assert.equal(migration.length, 10, '第一批只写迁移的 10 个字段')
     assert.deepEqual(migration.find((op) => op.path[0] === 'copyMode'), { op: 'set', path: ['copyMode'], value: 'auto' }, '旧配置字段被迁移')
     assert.deepEqual(writes[1], [{ op: 'set', path: ['doubleEsc'], value: false }], '第二批只写用户本次操作')
     assert.equal(backing.has('dsh-prompt-history.prefs'), false, '迁移成功后旧载荷删除')
@@ -305,7 +305,7 @@ test('迁移与本次操作都被拒：用户操作失败亮横幅，迁移保�
     assert.equal(snapshot.failed, true, '用户本次操作被拒必须亮横幅，不能因同批有迁移而静默')
     assert.equal(snapshot.migrated, false, '失败后必须保持可重试')
     assert.equal(writes.length, 2, '迁移与用户操作是两次独立写入')
-    assert.equal(writes[0]!.length, 9, '第一批只写迁移')
+    assert.equal(writes[0]!.length, 10, '第一批只写迁移')
     assert.deepEqual(writes[1], [{ op: 'set', path: ['doubleEsc'], value: false }], '第二批只写用户操作')
 
     face.edit('relativeTime', false)
@@ -496,16 +496,16 @@ test('连续套用预设：第二次以乐观草稿做 diff，最终配置等于
     doubleEsc: false, relativeTime: false, fuzzyMatch: false,
   }
 
-  face.applyOps(draftDiffOps(enhanced, face.hooks.prefsCard.getSnapshot().values))
+  face.applyOps(presetDiffOps(enhanced, face.hooks.prefsCard.getSnapshot().values))
   // 两次点击之间组件重渲染，拿到的是草稿而不是宿主旧快照。
-  face.applyOps(draftDiffOps(minimal, face.hooks.prefsCard.getSnapshot().values))
+  face.applyOps(presetDiffOps(minimal, face.hooks.prefsCard.getSnapshot().values))
   await flush()
 
   assert.deepEqual(snapshot.value, minimal, '第二次预设必须逐字段覆盖第一次，不能残留上一档的字段')
   controller.dispose()
 })
 
-test('legacy 载荷 + 极简预设：迁移未终结时预设全量落地，最终存储等于极简档 9 字段', async () => {
+test('legacy 载荷 + 极简预设：迁移未终结时预设全量落地，最终存储等于极简档 10 字段', async () => {
   // 旧载荷与极简档在 historyEnabled/globalHistory 上相反，而极简档的差量
   // 恰好不含这两个字段：只发差量时，先执行的 9 字段迁移会把它们写成旧值。
   const legacy = JSON.stringify({ historyEnabled: false, globalHistory: true, copyMode: 'auto' })
@@ -528,6 +528,7 @@ test('legacy 载荷 + 极简预设：迁移未终结时预设全量落地，最�
     assert.deepEqual(snapshot.value, minimal,
       '最终存储必须逐字段等于极简档，而不是被迁移值反噬的混合配置')
     assert.equal(snapshot.value.historyEnabled, true)
+    assert.equal(snapshot.value.historyScope, 'workspace')
     assert.equal(snapshot.value.globalHistory, false)
     controller.dispose()
   })
@@ -535,17 +536,22 @@ test('legacy 载荷 + 极简预设：迁移未终结时预设全量落地，最�
 
 test('SettingsCard 的预设按钮在旧配置迁移未终结时使用全量写入', () => {
   // 组件是 TSX，纯 Node 测试无法导入；钉住唯一出口里的分支表达式，
-  // 还原成无条件 draftDiffOps 时这条变红（与 legacyPending 行为用例互补）。
+  // 还原成无条件 presetDiffOps 时这条变红（与 legacyPending 行为用例互补）。
   const source = fs.readFileSync(new URL('../src/client/SettingsCard.tsx', import.meta.url), 'utf-8')
-  assert.match(source, /legacyPending\s*\?\s*fullSetOps\(def\.prefs\)\s*:\s*draftDiffOps\(def\.prefs,\s*current\)/,
+  assert.match(source, /legacyPending\s*\?\s*fullSetOps\(def\.prefs\)\s*:\s*presetDiffOps\(def\.prefs,\s*current\)/,
     '迁移未终结时预设必须全量落地，否则差量字段会被迁移值反噬')
 })
 
-test('“增强”预设不自动开启跨会话记忆：只有设置卡的手动开关能改变 globalHistory', () => {
-  // 组件是 TSX，纯 Node 测试无法导入；用源码守卫钉住预设定义不替用户打开共享。
+test('预设不改上下键历史范围：体验字段差量与匹配都把 historyScope 排除在外', () => {
+  // 组件是 TSX，纯 Node 测试无法导入；用源码守卫钉住预设定义不写历史范围。
   const source = fs.readFileSync(new URL('../src/client/SettingsCard.tsx', import.meta.url), 'utf-8')
+  const prefs = fs.readFileSync(new URL('../src/client/prefs.ts', import.meta.url), 'utf-8')
   assert.equal(/globalHistory\s*:\s*true/.test(source), false,
-    '任何预设都不得写入 globalHistory: true；跨会话共享只能由用户手动开启')
+    '任何预设都不得写入 legacy globalHistory: true')
+  assert.equal(/historyScope\s*:/.test(source.replace(/value\.historyScope/g, '').replace(/'historyScope'/g, '').replace(/"historyScope"/g, '')), false,
+    '预设定义与写入不得出现 historyScope 字面量')
+  assert.match(prefs, /PRESET_FIELDS[^\n]*= \[\s*'copyMode',[\s\S]*?'ignoreLeadingSpace'\]/,
+    'PRESET_FIELDS 必须是体验字段白名单，不包含 historyScope/globalHistory')
 })
 
 test('无需迁移时旧载荷立即删除：user 层清空后不得把远古偏好迁回', async () => {

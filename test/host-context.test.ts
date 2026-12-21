@@ -173,7 +173,7 @@ test('真实 Context：settings 重载不叠加 effect，旧 configure 随注入
   await fiber?.dispose?.()
 })
 
-test('Config schema 的九个字段全部 volatile 且默认值与 patch 一致', () => {
+test('Config schema 的十个字段全部 volatile 且默认值与 patch 一致', () => {
   const expected: Record<string, unknown> = {
     copyMode: 'toolbar',
     rightClickPaste: true,
@@ -182,6 +182,7 @@ test('Config schema 的九个字段全部 volatile 且默认值与 patch 一致'
     maxHistoryItems: 100,
     relativeTime: true,
     fuzzyMatch: true,
+    historyScope: 'workspace',
     globalHistory: false,
     ignoreLeadingSpace: false,
   }
@@ -232,6 +233,7 @@ test('Config schema 真正走 resolve：默认值逐字段解包、patch 同值�
     maxHistoryItems: 100,
     relativeTime: true,
     fuzzyMatch: true,
+    historyScope: 'workspace',
     globalHistory: false,
     ignoreLeadingSpace: false,
   }
@@ -247,7 +249,7 @@ test('Config schema 真正走 resolve：默认值逐字段解包、patch 同值�
     assert.equal(unwrap(resolved, key), expected[key], `${key} 的 resolve 默认值`)
   }
 
-  // patch 里写的就是这 9 个值：同值必须被接受，否则默认 profile 下插件装不上。
+  // patch 里写的就是这 10 个值：同值必须被接受，否则默认 profile 下插件装不上。
   const fromPatch = Config({ ...expected } as never) as unknown as Record<string, unknown>
   for (const key of Object.keys(expected)) {
     assert.equal(unwrap(fromPatch, key), expected[key], `${key} 的 patch 同值解析`)

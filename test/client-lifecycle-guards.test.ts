@@ -413,7 +413,7 @@ test('InputHistory：removed 只暂停吸收与巡检，不清理历史；翻回
   assert.doesNotMatch(source, /engine\.cleanupSession\(/,
     'removed 不得触发 cleanupSession（会永久丢失历史）')
   assert.match(source,
-    /if \(prev\.sessionId === sessionId && prev\.removed && !removed\) \{\n\s*engine\.switchSession\(sessionId\)/,
+    /if \(prev\.sessionId === sessionId && prev\.removed && !removed\) \{\n\s*engine\.switchSession\(sessionId, workspaceId, workspaceMembers\)/,
     'removed 从 true 翻回 false 时必须重新绑定会话（switchSession 负责 hydrate）')
 
   // 吸收与 1500ms 巡检在 removed 期间继续早退。两处守卫必须分别落在

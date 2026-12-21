@@ -71,9 +71,11 @@ Client-side architectural boundaries:
 - **Visual row wrapping & multi-line geometric detection**: utilizes actual screen geometry (`getBoundingClientRect`). Whether a draft wraps across multiple visual rows due to width limits (Visual Row Wrapping) or contains true linebreaks, arrow keys first traverse across visual rows; history recall is gated strictly at the top or bottom edges, eliminating accidental history jumps while editing multi-line text.
 - **Consecutive duplicate deduplication**: strictly conforms to Claude Code specification; submitting identical prompts consecutively collapses duplicates into a single entry, preventing consecutive identical recalls.
 - **IME composition guard**: host `[data-composer-composing]` attribute and native `isComposing` guards ensure that arrow keys never trigger history recall while converting IME candidates.
+- **Three Up/Down history scopes**: by default (Same workspace) ↑/↓ recall prompts shared with member sessions of the same workspace; you can switch to Current session only or All sessions. Double-Esc and Ctrl+R search always stay limited to the current session.
 
 ### 2. Reverse Interactive History Search (Ctrl+R & Double-Escape)
 - **Ctrl+R shortcut**: matches official Claude Code terminal behavior; pressing `Ctrl+R` inside the composer immediately summons the reverse search overlay. Pressing `Ctrl+R` again while searching cycles to older matches.
+- **Always current-session only**: regardless of the Up/Down history scope, Ctrl+R and double-Esc search list only prompts submitted in the current session.
 - **Double-Escape trigger**: with an empty composer draft, pressing Escape twice within 800 ms also brings up the prompt-history overlay (only when there is history to show).
 - **Real-time filtering & highlighting**: keyboard focus remains on the composer. Typing performs live substring and character subsequence fuzzy matching (`fuzzyMatch`, e.g., typing `dpl` matches `deploy now`), visually highlighting matched characters in the list.
 - **Direct keyboard control**: ↑ and ↓ navigate the active highlight (clamped at boundaries without wrapping, never modifying the underlying draft), Home and End jump to edges, Enter or Tab populates the highlighted item, and Escape closes the overlay, restoring the prior draft.
@@ -101,8 +103,14 @@ Right-clicking inside the composer pastes the clipboard without opening a contex
 ### 7. Claimed Inline Slash Completion
 When the host claims a parameterized command (e.g., `/plan `), it transitions the input guard to the `claimed` tier. In vanilla DSH, `detectTrigger` unconditionally ignores subsequent slashes, preventing autocomplete for commands like `/plan /dsh-plugin-dev`. This plugin wraps the trigger controller and dynamically downgrades the guard to `plain` when the caret rests on an inline slash preceded by text, allowing parameter completions to trigger as expected while strictly suppressing false positives like URLs and `//`.
 
-### 8. Session Isolation and Cross-Session History Persistence
-History is persisted to browser `localStorage` in plaintext. By default it is strictly session-scoped: only the current session's key `dsh-prompt-history.session:<id>` is read and written (history survives a page reload in the same session, and sessions never see each other's entries), up to the configured capacity limit. Switching sessions, reloading, or receiving messages never auto-imports or deletes another session's history; a legacy global key `dsh-prompt-history.global` is left untouched in place and is not loaded into a session by default. Only after you explicitly enable the "Cross-session memory" switch in the settings card does the plugin switch to the shared global key `dsh-prompt-history.global`, sharing history across sessions and merging the current session's records into the global list. The built-in presets (including "Extended") never turn that switch on for you. There is no live cross-tab sync. Writes to the shared global key merge with records already on disk before saving, but the read-modify-write is not an atomic lock, so extreme concurrent writes can still lose updates. The per-session key is a whole-ring overwrite: that path does not read and merge the disk copy, so two tabs writing the same session can overwrite each other (a known limitation). When "Ignore leading space" is enabled, the echo-suppression guard lives in a separate key and stores only non-cryptographic fingerprints (FNV-1a) and event identities, never the ignored prompt text. Short prompts can be recovered from those fingerprints by offline dictionary enumeration; the guard only guarantees that no plaintext is stored and that nothing leaves the device.
+### 8. Three Up/Down History Scopes: Current Session / Same Workspace (Default) / All Sessions
+History is persisted to browser `localStorage` in plaintext. Each session owns exactly one log under `dsh-prompt-history.session:<id>`; that log is the single source of truth and is bounded by the configured capacity limit. The Up/Down history scope (`historyScope`) only selects which stored session logs the ↑/↓ (and Ctrl+P/N) view aggregates; switching scopes never copies, rewrites, or deletes any session log:
+
+- `session` (Current session only): read only the current session's own log.
+- `workspace` (Same workspace, **the default**): Same workspace (the default) aggregates member session logs of that workspace from the stable workspace UUID and member `sessionIds` in the host workspace snapshot. While the workspace is unresolved, or on an older host without the workspace service, the view falls back safely to the current session log; it never guesses from directory paths or leaks another workspace's prompts.
+- `global` (All sessions): aggregate every stored session log, and while this scope is explicitly selected also read the legacy `dsh-prompt-history.global` archive for compatibility (sourced legacy records are idempotently seeded back into their own session logs; records without a source stay in the global view only).
+
+**Double-Esc and Ctrl+R history search always list only the current session's log**, regardless of the Up/Down scope; an empty Draft with no current-session history does not open the picker. Built-in presets (including "Extended") never change `historyScope`. There is no live cross-tab sync. The per-session key is a whole-ring overwrite: that path does not read and merge the disk copy, so two tabs writing the same session can overwrite each other (a known limitation). Workspace and global views are re-aggregated from session logs on load, session/workspace switches, and message ingestion. The legacy global key `dsh-prompt-history.global` is kept as a read-only archive: the current version never overwrites or deletes it. When "Ignore leading space" is enabled, the echo-suppression guard lives in a separate key and stores only non-cryptographic fingerprints (FNV-1a) and event identities, never the ignored prompt text. Short prompts can be recovered from those fingerprints by offline dictionary enumeration; the guard only guarantees that no plaintext is stored and that nothing leaves the device.
 
 ## Keybindings Summary
 
@@ -127,7 +135,7 @@ Open **Plugin Manager -> @wenaixi/dsh-prompt-history -> Card Details** in the DS
 
 The panel features a self-drawn shell implementing write-on-change semantics without a Save button. Any toggle or radio selection immediately commits atomically to the profile's `cordis.patch.yml` via host contracts:
 
-The presets (Minimal / Standard / Extended) only apply everyday experience switches and never enable "Cross-session memory"; whether history is shared between sessions is controlled solely by that explicit switch.
+The presets (Minimal / Standard / Extended) only apply everyday experience switches and never change `historyScope`. The three-way scope selector is the only control for what Up/Down recall can see. The legacy `globalHistory` field is kept only for configuration migration and older clients; it mirrors `historyScope === 'global'` and is no longer rendered in the UI.
 
 | Setting | Key | Default | Description |
 |---|---|---|---|
@@ -137,7 +145,7 @@ The presets (Minimal / Standard / Extended) only apply everyday experience switc
 | Max history entries | `maxHistoryItems` | `100` | Capacity cap for the history ring and picker (50 / 100 / 200 / 500 / 1000) |
 | Relative time | `relativeTime` | `true` | Displays a localized relative timestamp on each row (e.g., `5 min ago`; follows the UI language) |
 | Fuzzy match | `fuzzyMatch` | `true` | Enables character subsequence fuzzy filtering in history search |
-| Cross-session memory | `globalHistory` | `false` | Off by default: writes only the current session's key so sessions stay isolated; turn it on explicitly to use the shared global key and retain history across sessions (up to the max-history limit) |
+| Up/Down history scope | `historyScope` | `workspace` | `session` current session only / `workspace` member sessions of the same workspace (default) / `global` all sessions; double-Esc and Ctrl+R search always stay current-session only |
 | Right-click paste | `rightClickPaste` | `true` | Pastes clipboard directly on right-click; off restores context menu |
 | Ignore leading space | `ignoreLeadingSpace` | `false` | Omits prompts with leading space from history (matches Bash ignorespace for privacy; the persistent echo guard stores only non-cryptographic fingerprints (FNV-1a) and event identities, never the ignored text; short prompts can be recovered by offline dictionary enumeration, so the guard only guarantees no plaintext at rest and no cross-device transfer) |
 
@@ -166,6 +174,7 @@ src/
     i18n.ts                # Module-level translator for non-React code (T reads the active locale)
     input-triggers.ts      # Reversible sessionOf patch: relaxes the claimed inline-slash guard to plain
     InputHistory.tsx       # Core interaction: arrow recall, double-Esc picker, quote & paste
+    workspace-context.ts   # Host workspace snapshot subscription: resolves workspaceId and member sessionIds, falls back to session
     locales.ts             # Bilingual i18n dictionaries (zh / en)
     nodes.ts               # Session snapshot message extraction
     paste.ts               # Right-click paste insertion with truthful feedback (empty clipboard / host refusal)
@@ -207,12 +216,12 @@ node scripts/update-badges.mjs --check
 pnpm verify:tokens test/fixtures/ui-theme-rc4
 ```
 
-The client bundle is emitted as a standard DSH `__ModuleLoader__` CJS factory closure, resolving dependencies entirely via host peer injections. Production artifacts weigh approximately 51 KB gzipped.
+The client bundle is emitted as a standard DSH `__ModuleLoader__` CJS factory closure, resolving dependencies entirely via host peer injections. Production artifacts weigh approximately 55 KB gzipped.
 
 ## FAQ
 
 **Why does modifying settings fail with `settings/rejected` after an upgrade?**
-The Host usually rejects a save because a value is invalid (for example a history limit outside 10-1000). Click "Auto-heal now" on the settings card: it rewrites all 9 fields with the current valid values and resubmits them to the Host.
+The Host usually rejects a save because a value is invalid (for example a history limit outside 10-1000). Click "Auto-heal now" on the settings card: it rewrites all 10 fields with the current valid values and resubmits them to the Host.
 
 **Why is there no Save button on the settings card?**
 The plugin follows modern desktop and terminal tool design principles: settings take effect immediately upon change. Every toggle or selection change invokes `ConfigForm.mutate` against the host store, serialized and guarded by revision preconditions.

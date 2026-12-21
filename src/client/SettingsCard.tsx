@@ -8,8 +8,8 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { PrefsCardSnapshot } from './card-controller.ts'
-import { DEFAULT_PREFS, draftDiffOps, fullSetOps, historyLimitChoices } from './prefs.ts'
-import type { CopyMode, PluginPrefs, PrefOp } from './prefs.ts'
+import { DEFAULT_PREFS, fullSetOps, historyLimitChoices, presetDiffOps, presetMatches } from './prefs.ts'
+import type { CopyMode, HistoryScope, PluginPrefs, PrefOp } from './prefs.ts'
 import type { PromptHistoryKey } from './locales.ts'
 import { fillTemplate } from './locales.ts'
 
@@ -37,6 +37,13 @@ const MAX_HISTORY_OPTIONS: readonly { value: number; label: string }[] = [
   { value: 200, label: '200' },
   { value: 500, label: '500' },
   { value: 1000, label: '1000' },
+]
+
+/** 上下键历史的三种范围：仅当前会话、同一工作区（默认）、所有会话。 */
+const HISTORY_SCOPE_OPTIONS: readonly { value: HistoryScope; label: PromptHistoryKey }[] = [
+  { value: 'session', label: 'settings.scope.session' },
+  { value: 'workspace', label: 'settings.scope.workspace' },
+  { value: 'global', label: 'settings.scope.global' },
 ]
 
 /** 一个开关行：标题 + 说明 + 开关。 */
@@ -117,7 +124,7 @@ const PRESETS: readonly PresetDef[] = [
 
 /** 与某个预设逐字段比对；全部相等才算命中。 */
 function matchesPreset(prefs: PluginPrefs, def: PresetDef): boolean {
-  return (Object.keys(def.prefs) as (keyof PluginPrefs)[]).every((key) => prefs[key] === def.prefs[key])
+  return presetMatches(prefs, def.prefs)
 }
 
 /**
@@ -142,7 +149,7 @@ function currentPresetOf(prefs: PluginPrefs): PresetId | null {
  * 本次操作之前，差量没覆盖的字段会继承迁移值，此时必须全量落地预设。
  */
 function applyPresetTo(applyOps: (ops: PrefOp[]) => void, current: PluginPrefs, def: PresetDef, legacyPending: boolean): void {
-  applyOps(legacyPending ? fullSetOps(def.prefs) : draftDiffOps(def.prefs, current))
+  applyOps(legacyPending ? fullSetOps(def.prefs) : presetDiffOps(def.prefs, current))
 }
 
 /** 一组设置：标题 + 若干行。行与行之间只用细分隔线。 */
@@ -369,12 +376,23 @@ export function SettingsCardSlot(props: SettingsCardProps): React.JSX.Element | 
           disabled={controlsDisabled}
           onChange={(next) => props.edit('historyEnabled', next)}
         />
-        <ToggleRow
-          title={t('settings.row.global')}
-          hint={t('settings.row.global.hint')}
-          checked={value.globalHistory}
+        <ChoiceRow
+          title={t('settings.row.scope')}
+          hint={t('settings.row.scope.hint')}
+          value={value.historyScope}
+          options={HISTORY_SCOPE_OPTIONS.map((option) => ({
+            value: option.value,
+            label: t(option.label),
+            hint: '',
+          }))}
           disabled={controlsDisabled}
-          onChange={(next) => props.edit('globalHistory', next)}
+          onChange={(next) => {
+            const scope = next as HistoryScope
+            props.applyOps([
+              { op: 'set', path: ['historyScope'], value: scope },
+              { op: 'set', path: ['globalHistory'], value: scope === 'global' },
+            ])
+          }}
         />
         <ChoiceRow
           title={t('settings.row.maxHistory')}

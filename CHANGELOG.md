@@ -6,6 +6,45 @@
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-22
+
+### Added
+
+- **上下键历史三态作用域（`historyScope`）**：新增 `session`（仅当前会话）、
+  `workspace`（同一工作区，**默认**）与 `global`（所有会话）。工作区身份来自宿主
+  `workspaces` 快照的稳定 UUID 与成员 `sessionIds`，只按宿主记账解析；快照未就绪、
+  会话尚未归属或旧宿主无工作区服务时保守退回当前会话日志，不按目录路径猜测。
+  设置卡原来二态开关替换为三选一 `ChoiceRow`，预设档位不改变历史范围。
+- **`@deepseek-ai/dsh-api-workspace-controller` 兼容接线**：客户端入口以可逆
+  `ctx.inject(['workspaces'])` 订阅 `workspaces.list`，`workspace-context.ts` 提供
+  `workspaceMembershipOf()`（工作区 UUID + 成员列表）、`workspaceIdOf()` 与可清理
+  的绑定/订阅，不引入新的运行时包依赖。
+
+### Changed
+
+- **历史存储改为会话日志唯一真源**：每个会话只写自己的
+  `dsh-prompt-history.session:<id>`；工作区视图聚合该工作区成员会话日志，全局视图
+  聚合全部会话日志并在显式选择全局时兼容读入旧版 `dsh-prompt-history.global`。
+  切换范围只换派生视图，不复制、不改写、不删除任何会话日志；新版本不写、不覆盖
+  旧全局键。旧全局记录带 `sourceSessionId` 时，仅在显式进入全局范围后幂等补回各自
+  会话日志，来源未知的记录只留在全局视图。`StorageDriver` 增加可选
+  `listSessions()` 供全局聚合枚举，旧自定义驱动仍可只实现原三方法。
+- **默认行为从严格会话隔离改为同一工作区共享**：未配置的新用户使用工作区范围；
+  `globalHistory: true` 的旧配置按兼容别名迁移为 `historyScope: 'global'`；
+  `globalHistory: false`（含旧默认值）迁移为 `historyScope: 'workspace'`。显式
+  `historyScope: 'session'` 优先于旧镜像字段。`PluginPrefs`/Host Schema 新增
+  `historyScope`，旧 `globalHistory` 保留为等于 `historyScope === 'global'` 的
+  兼容镜像。
+- **双击 Esc 与 Ctrl+R 历史搜索永久锁定当前会话**：无论上下键处于工作区还是全局
+  范围，搜索浮层的数据只取当前会话日志，上下键才使用所选共享视图；当前会话没有
+  自己的历史时双击 Esc 不打开空列表。
+- **参考 Claude Code 机制后的设计取舍**：查阅官方变更日志、GitHub issue 与本机
+  Claude Code 2.1.353 的历史文件结构——`~/.claude/history.jsonl` 每条记录同时带
+  `project`、`sessionId`、`timestamp` 等字段，Ctrl+R 历史搜索提供“本会话 / 本项目 /
+  所有项目”范围并可切换。本插件据此采用三态范围；但 Claude Code 的 Esc Esc 是
+  rewind/检查点菜单而非历史选择器，本插件的双击 Esc 历史列表是自身功能，按明确
+  产品要求固定为仅当前会话。
+
 ## [2.8.10] - 2026-12-22
 
 ### Added
@@ -584,7 +623,8 @@
 - 修复 2.0.1 客户端从未加载成功：tsdown 产物注册 id 仍是旧名 `dsh-prompt-history`，与改名后的包名 `@wenaixi/dsh-prompt-history` 不一致，client-modules 报 `loaded without registering` 导致整条 client bundle 无法激活；产物 id 与配置插槽 key 一并修正为包名。
 - `cordis.patch.yml` 与 schema 默认值逐字段对齐，消除 config-editor 深比较判定差异。
 
-[Unreleased]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.10...HEAD
+[Unreleased]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.9.0...HEAD
+[2.9.0]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.10...v2.9.0
 [2.8.10]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.9...v2.8.10
 [2.8.9]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.8...v2.8.9
 [2.8.8]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.7...v2.8.8
