@@ -5,7 +5,7 @@
 [![npm](https://img.shields.io/npm/v/@wenaixi%2Fdsh-prompt-history?label=npm&color=CB3837)](https://www.npmjs.com/package/@wenaixi/dsh-prompt-history)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-0.3.x-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
-[![Node](https://img.shields.io/badge/node-%3E%3D20-5FA04E)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-5FA04E)](https://nodejs.org)
 [![pnpm](https://img.shields.io/badge/pnpm-%3E%3D11-F69220)](https://pnpm.io)
 
 <p align="center">
@@ -14,6 +14,8 @@
 </p>
 
 DeepSeek Harness (DSH) Web GUI 输入框交互增强插件。完整复刻 Claude Code 的方向键历史遍历与双击 Esc 交互逻辑，提供选中文本工具栏引用/自动复制、鼠标右键直接粘贴与认领态行内斜杠智能补全。纯前端交互增强，零第三方依赖，不发起任何模型请求。
+
+> **包名**：npm 包名是 `@wenaixi/dsh-prompt-history`；无 scope 的 `dsh-prompt-history` 是上游旧版（1.13.4），不要安装。
 
 ## 安装
 
@@ -72,35 +74,35 @@ dsh plugin --profile <profile> remove @wenaixi/dsh-prompt-history
 
 ### 2. 反向交互历史搜索（Ctrl+R 与 双击 Esc）
 - **Ctrl+R 快捷键**：对齐 Claude Code 官方终端交互，按下 `Ctrl+R` 直接唤起反向搜索面板；在搜索面板展开状态下连续按下 `Ctrl+R` 循环切换更早的历史匹配项。
-- **双击 Esc 唤起**：输入框为空时，800 毫秒内连按两次 Esc 同样可打开完整历史浮层。
+- **双击 Esc 唤起**：输入框为空时，800 毫秒内连按两次 Esc 同样可打开完整历史浮层（需已有历史记录）。
 - **实时过滤与高亮**：输入框保持获得焦点，继续打字即可按子串包含与字符子序列模糊匹配（`fuzzyMatch`，例如搜 `dpl` 可匹配 `deploy now`），并在列表中高亮命中字符。
 - **键盘直控**：↑ 与 ↓ 移动高亮（两端夹取不环绕，不改动当前输入框），Home 与 End 直达首尾，Enter 或 Tab 回填选中条目，Esc 关闭浮层并还原打开前的输入状态。
-- **相对时间与宽屏预览**：行首显示相对时间标签（`5m / 3h / 2d`）；窗口宽度不小于 1000px 时，右侧区域实时展开当前高亮项的完整内容预览。底部实时显示「匹配条数 / 总条数」。
+- **相对时间与宽屏预览**：行首显示本地化的相对时间标签（「5分钟前」，英文界面为 `5 min ago`，随界面语言）；窗口宽度不小于 1000px 时，右侧区域实时展开当前高亮项的完整内容预览。底部实时显示「匹配条数 / 总条数」。
 
 ### 3. 双击 Esc 智能清空草稿
 - 草稿非空时，第一次按 Esc 弹出提示微标「再按一次 Esc 清空输入」并正常透传按键；
 - 800 毫秒内第二次按 Esc，将当前草稿存入历史后清空输入框（清空内容后续随时可用 ↑ 重新召回）；
-- 双击 Esc 支持在设置中独立开关，关闭后 Esc 完全交还宿主。
+- 双击 Esc 支持在设置中独立开关，关闭后 Esc 完全交还宿主；它同时受历史总开关（`historyEnabled`）约束，总开关关闭时双击 Esc 一并失效。
 
 ### 4. 全形态用户输入与长会话无损回溯
 - **全形态输入深度支持**：不仅支持常规提问，更全面覆盖斜杠命令（如 `/plan`、`/help` 等，100% 还原 `/cmd args` 原始命令原型）、交互问答确认与动态命令输入。
-- **长会话双源容灾（Dual-Source Fallback）**：面对宿主长会话事件窗口裁剪，优先提取当前视口可见切片，自动降级提取底层全量节点，确保任何历史会话 0 丢条目、0 有损截断。
+- **长会话双源容灾（Dual-Source Fallback）**：优先读取宿主聊天视口（`order` + `nodes`），仅当 `order` 尚未投影或为空时才回退底层 `legacy.nodes`；长会话历史回溯的无损性由输入端本地历史环保证，不依赖宿主快照。
 - **会话无缝切换与权威 seq 去重**：切换会话时毫秒级即时响应式吸收，本地即发即入库草稿与服务端真实回声精准融合，新会话绝对纯净不串味。
 
-### 4. 选中文本复制与引用
-页面内任意非空选区（输入框、会话消息正文、代码块等）均受所选模式管理：
-- **工具栏模式（Toolbar，默认）**：选区上方浮现「复制」「引用」按钮。点击复制才写入系统剪贴板（避免 Windows 剪贴板历史被频繁污染）；点击引用把选中文本完整包裹为 Markdown `>` 块引用格式填入输入框。
-- **自动复制模式（Auto）**：终端风格，选中文本即刻静默写入系统剪贴板。
+### 5. 选中文本复制与引用
+非空文本选区按所选模式处理：
+- **工具栏模式（Toolbar，默认）**：只有落在输入框卡片内的选区才会在上方浮现「复制」「引用」按钮。点击复制才写入系统剪贴板（避免 Windows 剪贴板历史被频繁污染）；点击引用把选中文本完整包裹为 Markdown `>` 块引用格式填入输入框。页面其余位置（会话消息正文、代码块等）的选区不弹工具栏，也不复制。
+- **自动复制模式（Auto）**：终端风格，页面内任意选区稳定后即刻静默写入系统剪贴板。
 - **关闭模式（Off）**：交还浏览器默认选区行为。
 
-### 5. 鼠标右键直接粘贴
-在输入框内单击鼠标右键直接粘贴系统剪贴板内容，不弹出右键菜单，复刻 Linux 终端体验；走与 Ctrl+V 完全一致的输入管线（图片附件与引用 chip 行为完全统一），execCommand 路径受限时自动平滑回退至 Clipboard API。
+### 6. 鼠标右键直接粘贴
+在输入框内单击鼠标右键直接粘贴系统剪贴板内容，不弹出右键菜单，复刻 Linux 终端体验：纯文本与草稿内已有的引用 chip 走与 Ctrl+V 相同的 insertText 管线；图片附件仅在原生粘贴命令（execCommand('paste')）可用时保留，受限而回退到异步 Clipboard API 时只插入文本。
 
-### 6. 认领态行内斜杠补全
+### 7. 认领态行内斜杠补全
 宿主在认领带参前导命令（如 `/plan `）后会进入 `claimed` 保护阶段，其底层 `detectTrigger` 会无差别跳过后续所有斜杠，导致在裸宿主上键入 `/plan /dsh-plugin-dev` 时完全无法唤出技能补全。本插件注入 `inputTriggers` 服务：在光标位于行内斜杠时将守卫动态放宽至 `plain`，使命令参数中的技能补全按预期弹出，同时严格抑制 URL 与 `//` 伪触发。
 
-### 7. 跨会话历史持久化
-默认历史直接源自当前会话快照中的用户消息节点（`user` / `steering`），与会话生命周期天然绑定，刷新页面依然存在。开启设置项「跨会话记忆」后，历史记录自动迁移至浏览器 localStorage 环形存储中，受条数上限约束，跨窗口与跨会话无缝共享。
+### 8. 会话隔离与跨会话历史持久化
+历史以明文持久化在浏览器 localStorage 中：默认严格按会话隔离，只读写当前会话的键 `dsh-prompt-history.session:<id>`（同一会话刷新页面后历史仍在，不同会话互不可见），受条数上限约束。切换会话、刷新页面或接收消息都不会自动读取、复制或删除其他会话的历史；旧版本遗留的全局键 `dsh-prompt-history.global` 也原样留在原处，不会在默认模式下被导入新会话。只有用户在设置卡里手动开启「跨会话记忆」后，才改用共享的全局键 `dsh-prompt-history.global`，历史跨会话共享，并把当前会话的历史并入全局记录。常用预设（含「增强」档）不会替用户打开这个开关。不做实时跨标签同步：写入共享全局键前会与盘上已有记录合并，但读-改-写不是原子锁，极端并发写入仍可能丢更新；会话键则是整环覆盖写，该路径不读盘合并，同一会话的两个标签页并发写入时后写者会覆盖前者（已知限制）。开启「忽略前导空格」时，回声抑制护栏保存在独立键中，只含非加密指纹（FNV-1a）与事件身份，绝不保存被忽略的正文。指纹不是加密摘要：短提示词可被离线字典枚举还原，护栏只保证不存原文、不跨设备传输。
 
 ## 快捷键速查
 
@@ -116,7 +118,8 @@ dsh plugin --profile <profile> remove @wenaixi/dsh-prompt-history
 | `Enter` / `Tab` | 历史列表浮层内 | 将当前高亮历史条目回填至输入框并关闭浮层 |
 | `Esc` | 历史列表浮层内 | 关闭浮层并还原打开前的输入框内容 |
 | 鼠标右键 | 输入框内 | 直接粘贴剪贴板内容（免弹菜单） |
-| 文本选中 | 页面任意正文 | 弹出复制/引用工具栏（Toolbar 模式）或直接复制（Auto 模式） |
+| 文本选中 | 输入框卡片内 | 弹出复制/引用工具栏（Toolbar 模式）或直接复制（Auto 模式） |
+| 文本选中 | 页面其余位置 | 仅 Auto 模式直接复制；Toolbar 模式不弹工具栏 |
 
 ## 配置面板
 
@@ -124,17 +127,19 @@ dsh plugin --profile <profile> remove @wenaixi/dsh-prompt-history
 
 面板采用自绘外壳设计，遵循「操作即写、即刻生效」原则，无需保存按钮，任何开关切换或单选调整均直接通过宿主接口原子持久化到对应 profile 的 `cordis.patch.yml` 中：
 
+预设档位（极简 / 标准 / 增强）只套用日常体验类开关，不会打开「跨会话记忆」；是否在会话之间共享历史始终由这一个显式开关决定。
+
 | 配置项 | 键名 | 默认值 | 作用说明 |
 |---|---|---|---|
 | 选中文本后 | `copyMode` | `toolbar` | `toolbar`（浮出工具栏）/ `auto`（选中即复制）/ `off`（不干预） |
-| 上下键历史 | `historyEnabled` | `true` | 关闭后 ↑ 与 ↓ 完全交还宿主原生行为 |
+| 上下键历史 | `historyEnabled` | `true` | 历史总开关：关闭后 ↑/↓、Ctrl+P/N、Ctrl+R、双击 Esc 全部交还宿主，并停止记录新提示词 |
 | 双击 Esc | `doubleEsc` | `true` | 关闭后 Esc 完全交还宿主（不清空也不开历史列表） |
 | 历史条数上限 | `maxHistoryItems` | `100` | 历史环与列表容纳条数上限（可选 50 / 100 / 200 / 500 / 1000） |
-| 显示相对时间 | `relativeTime` | `true` | 历史列表中每行显示相对时间戳（如 5m、3h、2d） |
+| 显示相对时间 | `relativeTime` | `true` | 历史列表中每行显示本地化的相对时间戳（如「5分钟前」，随界面语言） |
 | 模糊匹配 | `fuzzyMatch` | `true` | 历史列表过滤时允许字符子序列模糊匹配 |
-| 跨会话记忆 | `globalHistory` | `false` | 开启后历史持久化到浏览器 localStorage，跨会话保留 |
+| 跨会话记忆 | `globalHistory` | `false` | 默认关闭，只写当前会话键、各会话互不可见；需要时手动开启，才改用共享全局键跨会话保留（最多「历史条数上限」条） |
 | 右键直接粘贴 | `rightClickPaste` | `true` | 输入框内右键直接粘贴剪贴板内容，关闭则显示原生菜单 |
-| 忽略前导空格 | `ignoreLeadingSpace` | `false` | 以空格开头的提示词不记录入历史（对齐 Bash ignorespace，敏感指令阅后即焚） |
+| 忽略前导空格 | `ignoreLeadingSpace` | `false` | 以空格开头的提示词不记录入历史（对齐 Bash ignorespace，敏感指令阅后即焚；回声抑制护栏只保存非加密指纹（FNV-1a）与事件身份，不保存被忽略正文；短提示词可被离线字典枚举还原，护栏只保证不存原文、不跨设备传输） |
 
 配置数据流通路：
 ```
@@ -149,18 +154,23 @@ dsh plugin --profile <profile> remove @wenaixi/dsh-prompt-history
 src/
   index.ts                 # 插件 Host 半侧入口，声明 volatile 配置 schema
   client/
-    index.ts               # 客户端注入入口，注册 conversation.input.right 与配置槽位
-    claim-guard.ts         # 纯函数 hasInlineSlash：认领态行内斜杠判定
-    history-model.ts       # 纯模型：历史环管理、过滤、高亮夹取与时间格式化
-    prefs-model.ts         # 纯模型：配置快照归一化、旧配置迁移规划与差异计算
-    prefs.ts               # 宿主配置快照投影服务，驱动前端响应式更新
+    index.ts               # 客户端注入入口，注册 conversation.input.right 与配置槽位，安装 inputTriggers 补丁
     card-controller.ts     # SettingsCardController：操作即写控制器
-    SettingsCard.tsx       # 配置卡组件：自绘外壳、官方 Switch 与单选面板
-    InputHistory.tsx       # 交互主体：方向键召回、双击 Esc 列表、复制引用与右键粘贴
+    claim-guard.ts         # 纯函数 hasInlineSlash：认领态行内斜杠判定
+    draft-submission.ts    # 提交草稿的会话归属判定：防止上一会话残留草稿写进另一会话历史
     editor.ts              # 输入框 DOM 访问、光标计算与 Lexical 行数解析
-    nodes.ts               # 会话快照消息节点解析提取
     feedback.ts            # 复制成功与清空提示 Toast 浮层
+    history-engine.ts      # 无头状态机：历史环、seq 去重、上下浏览、双击 Esc 与搜索态
+    history-model.ts       # 纯模型：历史环管理、过滤、高亮夹取与时间格式化
+    history-overlay.ts     # 历史浮层控制器：DOM 骨架、高亮切片与视口避让定位
+    i18n.ts                # 非 React 代码的模块级翻译器（T 读取当前语言）
+    input-triggers.ts      # sessionOf 可逆补丁：认领态行内斜杠降级为 plain
+    InputHistory.tsx       # 交互主体：方向键召回、双击 Esc 列表、复制引用与右键粘贴
     locales.ts             # 中英文双语本地化字典
+    nodes.ts               # 会话快照消息节点解析提取
+    paste.ts               # 右键粘贴的增量插入与真实结果反馈（空剪贴板 / 宿主拒绝）
+    prefs.ts               # 配置领域模型：快照 Store、归一化、健康诊断与损坏自愈
+    SettingsCard.tsx       # 配置卡组件：自绘外壳、官方 Switch 与单选面板
 locale/                    # 插件元数据多语言文件（zh.json / en.json）
 test/                      # 纯函数单元测试集
 cordis.patch.yml           # 默认配置补丁声明
@@ -175,28 +185,40 @@ package.json               # 模块清单与平台规范声明
 # 1. 类型检查
 node node_modules/typescript/bin/tsc --noEmit
 
-# 2. 纯函数单元测试
-node --experimental-strip-types --test test/*.test.ts
+# 2. 含 test/ 的类型检查（tsconfig.test.json 覆盖 src 与 test）
+pnpm typecheck:test
 
 # 3. 双步构建：tsc 类型输出 + tsdown 模块打包
+#    先构建再测试：client-manifest 会校验 lib/ 产物比 src/ 新。
 pnpm build
 
-# 4. 发布打包产物完整性自检
-npm pack --dry-run
+# 4. 纯函数单元测试（必须在构建之后跑）
+node --experimental-strip-types --test test/*.test.ts
+
+# 5. 发布包清单门禁（共享脚本双向校验缺项、禁止项与白名单外文件）
+npm pack --dry-run --json --ignore-scripts > pack.json
+node scripts/verify-pack-manifest.mjs pack.json   # 用后删除 pack.json（已被 .gitignore 忽略）
+
+# 6. README 徽章必须与 engines.dsh 同源
+node scripts/update-badges.mjs --check
+
+# 7. 主题令牌门禁对照仓库内 rc.4 固定快照（CI 无条件执行；
+#    开发机在线宿主对照可用 DSH_UI_THEME_DIR=... pnpm verify:tokens 可选执行）
+pnpm verify:tokens test/fixtures/ui-theme-rc4
 ```
 
-客户端产物输出为 DSH 规范的 `__ModuleLoader__` CJS factory 闭包，依赖全部走宿主 peer 注入，生产构建产物压缩后仅约 25 KB。
+客户端产物输出为 DSH 规范的 `__ModuleLoader__` CJS factory 闭包，依赖全部走宿主 peer 注入，生产构建产物压缩后约 51 KB（gzip）。
 
 ## 常见问题
 
 **升级插件后修改配置提示拒绝（settings/rejected）？**
-通常是由于升级前旧 profile 的 `cordis.patch.yml` 中残留了已退役的历史字段（例如已废弃的 `tocVisible` 或 `historyGesture`）。宿主配置校验器在检测到未知键时会拒绝写入。手动编辑该 profile 下的 `cordis.patch.yml`，删除陈旧字段行即可恢复。
+保存被拒通常来自值不合法（例如历史条数超出 10-1000 的区间）。点击配置卡上的「立即自愈修复」，会用当前有效值重写 9 个字段并重新提交宿主。
 
 **为什么配置卡片没有提供保存按钮？**
 本插件践行现代桌面端与终端工具的设计准则：设置改动即生效。每次拨动开关或切换单选块，都会立即触发 `ConfigForm.mutate` 写回宿主配置层，连点操作由宿主写入队列与版本号栅栏机制安全保障。
 
 **当命令建议菜单弹出时，快捷键会被截获吗？**
-不会。插件设置了建议菜单避让机制（检测 `[role="listbox"]` 与 `[data-trigger-menu]`），在候选列表展开时自动交还方向键控制权；在插件自身历史列表展开时则保持稳定接管，互不抢占。
+不会。插件设置了建议菜单避让机制（检测 `[role="listbox"]` 与 `[data-trigger-menu]`），宿主建议菜单展开时插件让出全部按键处理（不只是方向键，Ctrl+R、Esc 与 Home/End 同样跳过）；在插件自身历史列表展开时则保持稳定接管，互不抢占。
 
 ## 更新日志
 

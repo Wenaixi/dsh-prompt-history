@@ -14,9 +14,13 @@
 
 - cordis 层真 inject 只有 `['slots', 'locale']`；`configForms` 与 `inputTriggers` 走
   `ctx.inject([...])` 软等待（服务缺失时优雅降级，而不是整个插件不激活）。
-- `package.json` 的 `dsh.client.inject` 里列了 8 个包，那是**浏览器模块图的排序提示**，
-  不产生图边、也不要求包存在（`dsh-client-modules` 的 `parseDshClient` 只校验它是
-  字符串数组）。真正的 import 只有 `react` 与 `dsh-client-ui-primitives`。
+- `package.json` 的 `dsh.client.inject` 里列了 9 个包（数量以 `package.json` 的
+  `dsh.client.inject` 为准），它声明浏览器模块图的**到达顺序与保留关系**：宿主先加载
+  列出的依赖再加载本插件，裁剪模块时也沿它保留依赖（`dsh-client-modules` 的
+  `arriveGraphRow` 与 `prune`）。因此某个依赖包加载失败会级联让本插件 client 半侧失败；
+  而缺包时宿主直接跳过、不报错（`parseDshClient` 只校验它是字符串数组）。它不产生
+  npm 依赖边、也不替代 `package.json` 的依赖声明。真正的 import 只有 `react` 与
+  `dsh-client-ui-primitives`。
 
 ## 二、`sessionOf` 方法替换（本插件唯一的逆向依赖）
 
@@ -33,7 +37,7 @@ service.sessionOf = (scope) => {
 当前实现用 `ctx.effect` 包裹，清理函数里同时做三件事：
 
 1. `active = false`（让包装里的降级逻辑立刻失效）
-2. `service.sessionOf = resolve`（还原宿主方法）
+2. 恢复补丁前的自有属性描述符：`sessionOf` 有则 `defineProperty` 原样还原、无则 `delete`；`controller.track` 同样还原补丁前的自有描述符，原本无自有则删除自有属性，让读取回落到原型上的方法
 3. 遍历 `live`（`Set<WeakRef<controller>>`）逐个还原 `track` 并删掉 `ORIG_TRACK` 符号
 
 **幂等靠全局符号**：`Symbol.for('dsh.ph.origTrack')`。同一 controller 被包第二次时
@@ -86,5 +90,30 @@ service.sessionOf = (scope) => {
 `dsh-prompt-history.session:<id>`），`maxHistoryItems` 上限 1000 条，但**单条无长度
 上限**。粘贴进来的长文本（可能含密钥、内部文档）会原样留存。
 
-已知未修：`save` 的 `QuotaExceededError` 被静默吞掉（用户以为在存、实际在丢），
-也没有「清空历史」入口。使用敏感内容时请自行清理浏览器存储。
+默认 `globalHistory: false` 时只读写当前会话键，各会话互不可见；切换会话、刷新或
+收到消息都不会自动读取、复制或删除其他会话的历史，旧版遗留的
+`dsh-prompt-history.global` 原样留在原处、不自动导入。只有用户在设置卡里手动打开
+「跨会话记忆」后才读写共享全局键，并把当前会话的历史并入全局记录；内置预设
+（含「增强」档）不会替用户打开该开关。关闭跨会话记忆时仍先合并盘面与内存再写回
+当前会话键，写入成功后才清空全局键，失败则保留全局键避免丢数据。
+
+配额异常不再静默：`save` 捕获（典型是 `QuotaExceededError`）后先 `console.debug`
+留痕并返回失败，调用方据此保留旧数据，不会用新列表覆盖；`globalHistory` 迁移
+分支还会 `console.warn` 并保留源键。排查时打开控制台即可看到。
+
+仍然没有「清空历史」入口。使用敏感内容时请自行清理浏览器存储。
+
+**会话键是整环覆盖写（已知限制）**：全局键 `dsh-prompt-history.global` 在写入前会先读盘、
+把盘上记录与内存环合并（多实例、多标签页共享同一键时不互相覆盖，读-改-写仍非原子锁）；
+会话键 `dsh-prompt-history.session:<id>` 的写入路径没有这一步读盘合并，是整环覆盖。
+同一会话在多个标签页同时写入时，后写者会覆盖先写者的记录。若要为会话键补合并，
+必须先定义清空、折叠与并发窗口语义，并复用全局键的合并逻辑，不能直接把全局合并搬过去。
+
+## 七、客户端产物体积声明
+
+`lib/client.js` 的 gzip 体积（`zlib.gzipSync(data, { level: 9 })`）**权威区间：约 48-53 KB**。
+README 对外宣称约 51 KB（±5% 容差内），CLAUDE.md 只作镜像记录。
+
+区间会随每次构建漂移：声明必须覆盖实测值，`test/docs-consistency.test.ts` 的 D6
+直接量产物并对照本节。本文件是被 git 跟踪的，所以这条检查在 CI 里同样生效；
+写进本地记忆库 CLAUDE.md 的区间则永远进不了 CI。

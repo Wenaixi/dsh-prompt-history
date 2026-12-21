@@ -5,7 +5,7 @@
 [![npm](https://img.shields.io/npm/v/@wenaixi%2Fdsh-prompt-history?label=npm&color=CB3837)](https://www.npmjs.com/package/@wenaixi/dsh-prompt-history)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-0.3.x-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
-[![Node](https://img.shields.io/badge/node-%3E%3D20-5FA04E)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-5FA04E)](https://nodejs.org)
 [![pnpm](https://img.shields.io/badge/pnpm-%3E%3D11-F69220)](https://pnpm.io)
 
 <p align="center">
@@ -14,6 +14,8 @@
 </p>
 
 DeepSeek Harness (DSH) Web GUI input composer enhancement plugin. Accurately recreates Claude Code's arrow-key prompt history recall and double-Escape workflows, provides selection toolbar quotation/auto-copy, right-click Linux-style direct paste, and unblocks inline slash completion under claimed command states. Pure client-side UI behavior with zero third-party dependencies, issuing zero model requests.
+
+> **Package name:** the npm package is `@wenaixi/dsh-prompt-history`; the unscoped `dsh-prompt-history` is the upstream legacy package (1.13.4) and must not be installed.
 
 ## Installation
 
@@ -72,35 +74,35 @@ Client-side architectural boundaries:
 
 ### 2. Reverse Interactive History Search (Ctrl+R & Double-Escape)
 - **Ctrl+R shortcut**: matches official Claude Code terminal behavior; pressing `Ctrl+R` inside the composer immediately summons the reverse search overlay. Pressing `Ctrl+R` again while searching cycles to older matches.
-- **Double-Escape trigger**: with an empty composer draft, pressing Escape twice within 800 ms also brings up the prompt-history overlay.
+- **Double-Escape trigger**: with an empty composer draft, pressing Escape twice within 800 ms also brings up the prompt-history overlay (only when there is history to show).
 - **Real-time filtering & highlighting**: keyboard focus remains on the composer. Typing performs live substring and character subsequence fuzzy matching (`fuzzyMatch`, e.g., typing `dpl` matches `deploy now`), visually highlighting matched characters in the list.
 - **Direct keyboard control**: ↑ and ↓ navigate the active highlight (clamped at boundaries without wrapping, never modifying the underlying draft), Home and End jump to edges, Enter or Tab populates the highlighted item, and Escape closes the overlay, restoring the prior draft.
-- **Relative timestamps & wide-screen preview**: each row displays a relative age indicator (`5m / 3h / 2d`). On viewports ≥ 1000px wide, a right-hand pane provides an expanded multi-line preview of the highlighted item. The footer live-counts "matches / total".
+- **Relative timestamps & wide-screen preview**: each row displays a localized relative age indicator (`5 min ago` in English, `5分钟前` in Chinese, following the UI language). On viewports ≥ 1000px wide, a right-hand pane provides an expanded multi-line preview of the highlighted item. The footer live-counts "matches / total".
 
 ### 3. Double-Escape Smart Draft Clearing
-- With a non-empty composer draft, the first Escape displays a subtle hint ("Press Esc again to clear input") while passing the event through;
+- With a non-empty composer draft, the first Escape displays a subtle hint ("Esc again to clear") while passing the event through;
 - Pressing Escape a second time within 800 ms saves the current draft into history and clears the composer (the cleared content remains recallable via ↑);
-- Double-Escape can be toggled in settings; when disabled, Escape is handed entirely back to the host.
+- Double-Escape can be toggled in settings; when disabled, Escape is handed entirely back to the host. It also requires the history master switch (`historyEnabled`) to be on.
 
 ### 4. Universal Input Formats & Lossless Long-Session Recall
 - **Universal input format coverage**: seamlessly supports standard prompts as well as slash commands (faithfully reconstructing full `/cmd args` prototypes), interactive question replies, and dynamic command inputs.
-- **Dual-source fallback for long sessions**: when host event windows truncate views, the engine automatically falls back to full underlying nodes, ensuring zero dropped prompts and zero truncation across long conversations.
+- **Dual-source fallback for long sessions**: the engine reads the host chat viewport (`order` + `nodes`) first and falls back to `legacy.nodes` only when `order` is not yet projected or empty. Lossless recall of long sessions is guaranteed by the input-side local history ring, not by the host snapshot.
 - **Instant reactive sync & seq deduplication**: instant reconciliation upon session switching; optimistic local drafts seamlessly merge with authoritative host echo events with zero cross-session pollution.
 
-### 4. Text Selection Copy & Quotation
-Any non-empty text selection across the page (composer, chat messages, code blocks) is handled per the selected mode:
-- **Toolbar mode (default)**: floating "Copy" and "Quote" buttons appear above the selection. Clicking Copy writes to the system clipboard without flooding clipboard history; clicking Quote inserts the selected text into the composer as a markdown `>` blockquote.
-- **Auto mode**: terminal-style; selecting text instantly writes it to the system clipboard.
+### 5. Text Selection Copy & Quotation
+Non-empty text selections are handled per the selected mode:
+- **Toolbar mode (default)**: for selections inside the composer card, floating "Copy" and "Quote" buttons appear above the selection. Clicking Copy writes to the system clipboard without flooding clipboard history; clicking Quote inserts the selected text into the composer as a markdown `>` blockquote. Selections elsewhere on the page (chat messages, code blocks) get no toolbar and are not copied in this mode.
+- **Auto mode**: terminal-style; selecting text anywhere on the page instantly writes it to the system clipboard.
 - **Off mode**: disables intervention, preserving default browser selection behavior.
 
-### 5. Right-Click Direct Paste
-Right-clicking inside the composer instantly pastes the clipboard contents without opening a context menu, matching Linux terminal behavior. It executes through the exact same internal pipeline as Ctrl+V (preserving image attachments and chips identically), with a smooth fallback to the Clipboard API if `execCommand` is restricted.
+### 6. Right-Click Direct Paste
+Right-clicking inside the composer pastes the clipboard without opening a context menu, matching Linux terminal behavior. Plain text, together with any chips already in the draft, goes through the same `insertText` pipeline as Ctrl+V. Image attachments are preserved only when the native paste command (`execCommand('paste')`) succeeds; when it is restricted and the code falls back to the async Clipboard API, only text is inserted.
 
-### 6. Claimed Inline Slash Completion
+### 7. Claimed Inline Slash Completion
 When the host claims a parameterized command (e.g., `/plan `), it transitions the input guard to the `claimed` tier. In vanilla DSH, `detectTrigger` unconditionally ignores subsequent slashes, preventing autocomplete for commands like `/plan /dsh-plugin-dev`. This plugin wraps the trigger controller and dynamically downgrades the guard to `plain` when the caret rests on an inline slash preceded by text, allowing parameter completions to trigger as expected while strictly suppressing false positives like URLs and `//`.
 
-### 7. Cross-Session History Persistence
-By default, history is derived directly from the current conversation's message snapshot (`user` / `steering` nodes), maintaining natural session alignment across page reloads. Enabling the "Cross-session history" setting persists the history ring into browser `localStorage` up to the configured capacity limit, synchronizing entries across sessions and tabs.
+### 8. Session Isolation and Cross-Session History Persistence
+History is persisted to browser `localStorage` in plaintext. By default it is strictly session-scoped: only the current session's key `dsh-prompt-history.session:<id>` is read and written (history survives a page reload in the same session, and sessions never see each other's entries), up to the configured capacity limit. Switching sessions, reloading, or receiving messages never auto-imports or deletes another session's history; a legacy global key `dsh-prompt-history.global` is left untouched in place and is not loaded into a session by default. Only after you explicitly enable the "Cross-session memory" switch in the settings card does the plugin switch to the shared global key `dsh-prompt-history.global`, sharing history across sessions and merging the current session's records into the global list. The built-in presets (including "Extended") never turn that switch on for you. There is no live cross-tab sync. Writes to the shared global key merge with records already on disk before saving, but the read-modify-write is not an atomic lock, so extreme concurrent writes can still lose updates. The per-session key is a whole-ring overwrite: that path does not read and merge the disk copy, so two tabs writing the same session can overwrite each other (a known limitation). When "Ignore leading space" is enabled, the echo-suppression guard lives in a separate key and stores only non-cryptographic fingerprints (FNV-1a) and event identities, never the ignored prompt text. Short prompts can be recovered from those fingerprints by offline dictionary enumeration; the guard only guarantees that no plaintext is stored and that nothing leaves the device.
 
 ## Keybindings Summary
 
@@ -116,7 +118,8 @@ By default, history is derived directly from the current conversation's message 
 | `Enter` / `Tab` | Inside history picker | Fills the highlighted entry into composer & closes overlay |
 | `Esc` | Inside history picker | Closes overlay and restores previous composer draft |
 | Right-click | Inside composer | Pastes clipboard text directly without opening context menu |
-| Text selection | Any page content | Shows Copy/Quote toolbar (Toolbar mode) or copies directly (Auto mode) |
+| Text selection | Inside composer card | Shows the Copy/Quote toolbar (Toolbar mode) or copies directly (Auto mode) |
+| Text selection | Elsewhere on the page | Copies directly in Auto mode; no toolbar in Toolbar mode |
 
 ## Configuration Panel
 
@@ -124,17 +127,19 @@ Open **Plugin Manager -> @wenaixi/dsh-prompt-history -> Card Details** in the DS
 
 The panel features a self-drawn shell implementing write-on-change semantics without a Save button. Any toggle or radio selection immediately commits atomically to the profile's `cordis.patch.yml` via host contracts:
 
+The presets (Minimal / Standard / Extended) only apply everyday experience switches and never enable "Cross-session memory"; whether history is shared between sessions is controlled solely by that explicit switch.
+
 | Setting | Key | Default | Description |
 |---|---|---|---|
-| Selection behavior | `copyMode` | `toolbar` | `toolbar` (floating buttons) / `auto` (copy on select) / `off` (disabled) |
-| Arrow-key history | `historyEnabled` | `true` | Disabling hands ↑ and ↓ completely back to native host behavior |
+| After selecting text | `copyMode` | `toolbar` | `toolbar` (floating buttons) / `auto` (copy on select) / `off` (disabled) |
+| Up/Down history | `historyEnabled` | `true` | History master switch: disabling hands ↑/↓, Ctrl+P/N, Ctrl+R and double-Esc back to the host and stops recording new prompts |
 | Double Escape | `doubleEsc` | `true` | Disabling hands Escape completely back to the host |
-| Max history items | `maxHistoryItems` | `100` | Capacity cap for the history ring and picker (50 / 100 / 200 / 500 / 1000) |
-| Relative timestamps | `relativeTime` | `true` | Displays relative timestamps on each row (e.g., 5m, 3h, 2d) |
-| Fuzzy matching | `fuzzyMatch` | `true` | Enables character subsequence fuzzy filtering in history search |
-| Cross-session memory | `globalHistory` | `false` | Retains history across sessions via browser `localStorage` |
+| Max history entries | `maxHistoryItems` | `100` | Capacity cap for the history ring and picker (50 / 100 / 200 / 500 / 1000) |
+| Relative time | `relativeTime` | `true` | Displays a localized relative timestamp on each row (e.g., `5 min ago`; follows the UI language) |
+| Fuzzy match | `fuzzyMatch` | `true` | Enables character subsequence fuzzy filtering in history search |
+| Cross-session memory | `globalHistory` | `false` | Off by default: writes only the current session's key so sessions stay isolated; turn it on explicitly to use the shared global key and retain history across sessions (up to the max-history limit) |
 | Right-click paste | `rightClickPaste` | `true` | Pastes clipboard directly on right-click; off restores context menu |
-| Ignore leading space | `ignoreLeadingSpace` | `false` | Omits prompts with leading space from history (matches Bash ignorespace for privacy) |
+| Ignore leading space | `ignoreLeadingSpace` | `false` | Omits prompts with leading space from history (matches Bash ignorespace for privacy; the persistent echo guard stores only non-cryptographic fingerprints (FNV-1a) and event identities, never the ignored text; short prompts can be recovered by offline dictionary enumeration, so the guard only guarantees no plaintext at rest and no cross-device transfer) |
 
 Configuration data flow:
 ```
@@ -149,18 +154,23 @@ Card UI -> SettingsCardController -> ConfigForm.mutate
 src/
   index.ts                 # Host entrypoint; declares volatile configuration schema
   client/
-    index.ts               # Client entrypoint; registers conversation.input.right & config slots
-    claim-guard.ts         # Pure function hasInlineSlash: inline slash trigger rule
-    history-model.ts       # Pure model: ring buffer, search, clamp, relative time formatting
-    prefs-model.ts         # Pure model: preferences normalization, legacy migration, diffing
-    prefs.ts               # Host config snapshot projection service for reactive UI updates
+    index.ts               # Client entrypoint; registers conversation.input.right & config slots, installs the inputTriggers sessionOf patch
     card-controller.ts     # SettingsCardController: write-on-change mutation controller
-    SettingsCard.tsx       # Settings panel component: custom shell, official Switch, radio cards
-    InputHistory.tsx       # Core interaction: arrow recall, double-Esc picker, quote & paste
+    claim-guard.ts         # Pure function hasInlineSlash: inline slash trigger rule
+    draft-submission.ts    # Draft-to-session attribution: keeps a stale draft out of another session's history
     editor.ts              # Composer DOM traversal, caret computation, Lexical line parsing
-    nodes.ts               # Session snapshot message extraction
     feedback.ts            # Toast notifications for copy feedback and clear hints
+    history-engine.ts      # Headless state machine: storage ring, seq dedupe, browsing, double-Esc, search
+    history-model.ts       # Pure model: ring buffer, search, clamp, relative time formatting
+    history-overlay.ts     # History overlay controller: DOM skeleton, highlight slices, viewport placement
+    i18n.ts                # Module-level translator for non-React code (T reads the active locale)
+    input-triggers.ts      # Reversible sessionOf patch: relaxes the claimed inline-slash guard to plain
+    InputHistory.tsx       # Core interaction: arrow recall, double-Esc picker, quote & paste
     locales.ts             # Bilingual i18n dictionaries (zh / en)
+    nodes.ts               # Session snapshot message extraction
+    paste.ts               # Right-click paste insertion with truthful feedback (empty clipboard / host refusal)
+    prefs.ts               # Config domain model: snapshot store, normalization, health diagnosis & self-healing
+    SettingsCard.tsx       # Settings panel component: custom shell, official Switch, radio cards
 locale/                    # Plugin metadata i18n files (zh.json / en.json)
 test/                      # Pure functional unit test suite
 cordis.patch.yml           # Default profile patch declaration
@@ -175,28 +185,40 @@ Maintains strict engineering discipline with complete type checking, unit tests,
 # 1. Type checking
 node node_modules/typescript/bin/tsc --noEmit
 
-# 2. Pure functional unit tests
-node --experimental-strip-types --test test/*.test.ts
+# 2. Type checking including test/ (tsconfig.test.json covers src and test)
+pnpm typecheck:test
 
 # 3. Two-stage build: tsc declarations + tsdown bundle
+#    Build before testing: client-manifest checks that lib/ is newer than src/.
 pnpm build
 
-# 4. Dry-run tarball integrity verification
-npm pack --dry-run
+# 4. Pure functional unit tests (must run after the build)
+node --experimental-strip-types --test test/*.test.ts
+
+# 5. Dry-run tarball manifest gate (shared script checks missing, forbidden and undeclared files)
+npm pack --dry-run --json --ignore-scripts > pack.json
+node scripts/verify-pack-manifest.mjs pack.json   # delete pack.json afterwards (it is gitignored)
+
+# 6. README badges must match engines.dsh
+node scripts/update-badges.mjs --check
+
+# 7. Theme token gate against the committed rc.4 snapshot (CI runs this unconditionally;
+#    set DSH_UI_THEME_DIR and run pnpm verify:tokens for an optional host cross-check)
+pnpm verify:tokens test/fixtures/ui-theme-rc4
 ```
 
-The client bundle is emitted as a standard DSH `__ModuleLoader__` CJS factory closure, resolving dependencies entirely via host peer injections. Production artifacts weigh approximately 25 KB gzipped.
+The client bundle is emitted as a standard DSH `__ModuleLoader__` CJS factory closure, resolving dependencies entirely via host peer injections. Production artifacts weigh approximately 51 KB gzipped.
 
 ## FAQ
 
 **Why does modifying settings fail with `settings/rejected` after an upgrade?**
-This typically happens when a legacy profile's `cordis.patch.yml` contains retired keys from older versions (such as deprecated `tocVisible` or `historyGesture`). The host schema validator rejects mutations when unknown keys are present. Manually editing the profile's `cordis.patch.yml` to remove those deprecated lines resolves the issue.
+The Host usually rejects a save because a value is invalid (for example a history limit outside 10-1000). Click "Auto-heal now" on the settings card: it rewrites all 9 fields with the current valid values and resubmits them to the Host.
 
 **Why is there no Save button on the settings card?**
 The plugin follows modern desktop and terminal tool design principles: settings take effect immediately upon change. Every toggle or selection change invokes `ConfigForm.mutate` against the host store, serialized and guarded by revision preconditions.
 
 **Do shortcuts conflict when the slash command menu is open?**
-No. The plugin includes an active menu avoidance guard (detecting `[role="listbox"]` and `[data-trigger-menu]`). When a suggestion dropdown is open, the plugin yields arrow key controls back to the host; when its own history picker is active, it takes precedence smoothly.
+No. The plugin includes an active menu avoidance guard (detecting `[role="listbox"]` and `[data-trigger-menu]`). While a host suggestion dropdown is open, the plugin yields all key handling back to the host (not just the arrow keys: Ctrl+R, Esc and Home/End are skipped as well); when its own history picker is active, it takes precedence smoothly.
 
 ## Changelog
 

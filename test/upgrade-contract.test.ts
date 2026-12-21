@@ -19,13 +19,11 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createRequire } from 'node:module'
+import semver from 'semver'
 
 const rootDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-/** 能从任意包路径解析 semver 的 require；它是 pnpm 传递依赖，不一定在顶层。 */
-const req = createRequire(path.join(rootDir, 'package.json'))
 const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf-8')) as {
-  engines: { dsh: string }
+  engines: { dsh: string; node?: string }
   dsh: { client: { inject: string[] } }
   peerDependencies: Record<string, string>
   devDependencies: Record<string, string>
@@ -34,21 +32,12 @@ const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf-
 /** 宿主闸门的同一组判定选项。 */
 const HOST_OPTS = { includePrerelease: true }
 
-/** 从 pnpm 的 .pnpm 目录里找到已经安装的 semver。 */
-function loadSemver(): { satisfies: (v: string, r: string, o?: object) => boolean } {
-  const storeDir = path.join(rootDir, 'node_modules', '.pnpm')
-  const hit = fs.readdirSync(storeDir).find((name) => /^semver@\d/.test(name))
-  assert.ok(hit !== undefined, '未能找到已安装的 semver，先跑 pnpm install')
-  return req(path.join(storeDir, hit, 'node_modules', 'semver')) as never
-}
-
 test('U1 engines.dsh 放行整条 0.3 线（>=0.3.0-0 <=0.3.99），拒绝更低与更高版本', () => {
-  const semver = loadSemver()
   const range = pkg.engines.dsh
   assert.equal(range, '>=0.3.0-0 <=0.3.99', '引擎区间必须与本文档基线同值')
 
   // 必过：0.3.0 整条预发布线 + 正式版 + 上界哨兵。
-  for (const v of ['0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0', '0.3.99']) {
+  for (const v of ['0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0', '0.3.99']) {
     assert.equal(semver.satisfies(v, range, HOST_OPTS), true, `${v} 必须判为兼容`)
   }
 
@@ -87,6 +76,11 @@ test('U2 devDependencies 的 dsh 家族与 cordis/schemastery 同一代', () => 
 test('U3 cordis peer 与 devDependency 同代，React 声明对齐宿主模块表', () => {
   assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'], '^4.2.0',
     'cordis 4.1 删掉了字符串 ctx.root，peer 必须锁在 4.2 线')
+  // schemastery 是宿主提供的运行期依赖（与 dsh-ctxlift/dsh-ponytail/dsh-superpower 同族声明一致）。
+  // 只写在 devDependencies 里，tsdown 会把它当普通依赖把整份实现内联进 lib/index.js，
+  // 运行期就出现插件与宿主两份 schemastery 实例；声明成 peer 后构建期自动外部化。
+  assert.equal(pkg.peerDependencies['@deepseek-ai/schemastery'], '^3.20.0',
+    'schemastery 必须声明为 peer，构建期才能外部化、运行期复用宿主实例')
   // 其余 dsh-* peer 下限抬到 0.3 线（`-0` 放行预发布线），上界由 engines 独占门禁。
   const dshPeers = Object.entries(pkg.peerDependencies).filter(([name]) => name.startsWith('@deepseek-ai/dsh'))
   for (const [name, range] of dshPeers) {
@@ -115,8 +109,8 @@ test('U4 client inject 覆盖全部构建期外部依赖', () => {
     // 只认值导入：`import type` / `import type {}` 在编译期被完全擦除，不会变成 require()，
     // 因此不在宿主的浏览器模块表里，也就不需要 inject 声明（cordis 与 slots 的用法正是这种）。
     for (const m of text.matchAll(/import\s+(?!type\b)([\s\S]*?)\s+from\s+'([^']+)'/g)) {
-      const clause = m[1]
-      const spec = m[2]
+      const clause = m[1]!
+      const spec = m[2]!
       if (!spec.startsWith('@deepseek-ai/')) continue
       if (clause.trim() === '') continue // `import {} from` 是纯类型合并
       specifiers.add(spec)
@@ -130,6 +124,63 @@ test('U4 client inject 覆盖全部构建期外部依赖', () => {
     .filter((spec) => !spec.includes('/client') && !spec.endsWith('/client')) // 子路径入口由包本身承载
     .filter((spec) => !declared.has(spec))
   assert.deepEqual(missing, [], `以下包被 client 源码引用但未在 dsh.client.inject 声明：${missing.join(', ')}`)
+})
+
+test('U6 CLAUDE.md 的宿主基线记录与 package.json devDependencies 同源', (t) => {
+  // 文档里的基线一旦过期，就会误导后续升级判断（本轮发现它仍停在 rc.2）。
+  // CLAUDE.md 是本地项目记忆库：.gitignore 第 14 行忽略它，git ls-files 也证明它从未入库。
+  // CI 干净检出里没有这个文件，必须显式跳过；直接 readFileSync 会 ENOENT，把单测步骤确定性判红。
+  const docPath = path.join(rootDir, 'CLAUDE.md')
+  if (!fs.existsSync(docPath)) {
+    t.skip('CLAUDE.md 是本地记忆库，不在仓库内')
+    return
+  }
+  const doc = fs.readFileSync(docPath, 'utf-8')
+  assert.match(doc, /0\.3\.0-rc\.4/, '基线必须写当前宿主 0.3.0-rc.4')
+  assert.match(doc, /cordis 4\.2\.1/, '基线必须写 cordis 4.2.1')
+  assert.match(doc, /schemastery 3\.20\.1/, '基线必须写 schemastery 3.20.1')
+  assert.doesNotMatch(doc, /cordis 4\.2\.0|schemastery 3\.20\.0/,
+    '不得残留旧基线（4.2.0 / 3.20.0）')
+})
+
+test('U7 engines.node 与 Node 徽章同源，@types/node 与 CI 跟随声明下限', () => {
+  // Node 下限对齐宿主 rc.4（deepseek-harness/package.json 的 engines.node）：
+  // 声明放得太低时，本仓自己依赖的 --experimental-strip-types 等工具链在旧运行时上根本跑不起来。
+  const nodeRange = pkg.engines.node
+  assert.equal(nodeRange, '^24.22.3 || >=26.13.1', 'Node 下限必须对齐宿主 rc.4 的 engines.node')
+
+  // 类型包必须覆盖声明下限的主版本，否则新运行时 API 在类型检查里不可见。
+  assert.match(pkg.devDependencies['@types/node'] ?? '', /^\^24(\.|$)/,
+    '@types/node 必须跟随 Node 24 线')
+
+  // 徽章是用户可见承诺：URL 解码后必须与 engines.node 完全一致，不能停在旧值。
+  for (const file of ['README.md', 'README.zh.md']) {
+    const readme = fs.readFileSync(path.join(rootDir, file), 'utf-8')
+    const match = readme.match(/badge\/node-([^)]*?)-5FA04E/)
+    assert.ok(match, `${file} 必须有 Node 徽章`)
+    assert.equal(decodeURIComponent(match[1]!), nodeRange,
+      `${file} 的 Node 徽章必须与 engines.node 同源`)
+  }
+
+  // CI 与发布流水线必须落在声明区间内：setup-node 的版本比声明下限旧时，
+  // 本地全绿、CI 却可能因为运行时不支持某个工具链而变红。
+  // 只校验主版本 24 不够：24.0.0、24.1.0 都带 24 前缀，却低于下限 24.22.3。
+  // 这里对每个 pin 跑与宿主同款的 semver 判定，工作流必须写具体版本而不是浮动的 24。
+  for (const file of ['.github/workflows/ci.yml', '.github/workflows/release.yml']) {
+    const workflow = fs.readFileSync(path.join(rootDir, file), 'utf-8')
+    const pins = [...workflow.matchAll(/node-version:\s*['"]?([^'"\s]+)['"]?/g)].map((m) => m[1]!)
+    assert.ok(pins.length > 0, `${file} 必须有 setup-node 的 node-version`)
+    for (const pin of pins) {
+      assert.equal(semver.satisfies(pin, nodeRange, HOST_OPTS), true,
+        `${file} 的 node-version: ${pin} 不满足 engines.node「${nodeRange}」`)
+    }
+  }
+  // 反例守卫：字面 24 不是合法的 semver 版本，判定为不满足；
+  // 24.0.0 虽合法但低于下限。两者都必须红，证明上一条断言不是空转。
+  assert.equal(semver.satisfies('24', nodeRange, HOST_OPTS), false,
+    '字面 24 必须被判为不满足，工作流要固定到区间下限 24.22.3')
+  assert.equal(semver.satisfies('24.0.0', nodeRange, HOST_OPTS), false,
+    '24.0.0 低于下限 24.22.3，必须被判为不满足')
 })
 
 test('U5 README 徽章如实显示新区间归约值 0.3.x 而不是哨兵号 0.3.99', async () => {

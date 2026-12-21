@@ -4,7 +4,12 @@
  * (react and the official @deepseek-ai platform packages) are resolved from
  * the browser module table, never bundled; everything else inlines.
  */
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { UserConfig } from 'tsdown'
+import { clientSrcHash, hostSrcHash } from './scripts/client-src-hash.ts'
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url))
 
 /**
  * The plugin id stamped into the __ModuleLoader__.load handoff. Must equal the
@@ -14,6 +19,13 @@ import type { UserConfig } from 'tsdown'
  * to @wenaixi/dsh-prompt-history but kept the old id — clients never loaded).
  */
 const ID = '@wenaixi/dsh-prompt-history'
+
+/**
+ * 构建输入指纹：写进 client banner，由 test/client-manifest.test.ts 重算比对。
+ * 只看 mtime 的门禁识别不了「配置或清单改了但没重建」，也挡不住被保留的旧时间戳。
+ */
+const SRC_HASH = clientSrcHash(ROOT)
+const HOST_SRC_HASH = hostSrcHash(ROOT)
 
 /** Platform-module externals answered by the browser module table at runtime. */
 const EXTERNALS = [
@@ -39,7 +51,7 @@ const NODE_ENV = 'production'
 export default [
   {
     name: ID,
-    entry: ['lib/types/index.js'],
+    entry: ['src/index.ts'],
     outDir: 'lib',
     format: ['esm'],
     platform: 'node',
@@ -47,6 +59,7 @@ export default [
     fixedExtension: false,
     dts: false,
     clean: false,
+    banner: `/* src-hash: ${HOST_SRC_HASH} */`,
   } satisfies UserConfig,
   {
     name: `${ID}/client`,
@@ -55,7 +68,8 @@ export default [
     format: 'cjs',
     platform: 'browser',
     dts: false,
-    sourcemap: true,
+    // 发布白名单不含 .map，打开 sourcemap 只会让产物带悬空的 sourceMappingURL。
+    sourcemap: false,
     clean: false,
     external: EXTERNALS,
     define: {
@@ -65,7 +79,7 @@ export default [
     },
     outputOptions: {
       entryFileNames: 'client.js',
-      banner: `window.__ModuleLoader__.load({ id: ${JSON.stringify(ID)}, factory: (require) => {`,
+      banner: `/* src-hash: ${SRC_HASH} */\nwindow.__ModuleLoader__.load({ id: ${JSON.stringify(ID)}, factory: (require) => {`,
       footer: 'return module.exports; } });',
       intro: 'var module = { exports: {} }; var exports = module.exports;',
     },

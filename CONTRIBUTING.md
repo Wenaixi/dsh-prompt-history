@@ -23,20 +23,32 @@
 
 ## 本地开发与门禁流水线
 
-提交代码前必须在本地依次运行以下四道门禁，并保证全部绿灯通过：
+提交代码前必须在本地依次运行以下七道门禁，并保证全部绿灯通过：
 
 ```bash
 # 门禁 1：TypeScript 静态类型检查
 node node_modules/typescript/bin/tsc --noEmit
 
-# 门禁 2：纯函数单元测试集（全绿）
-node --experimental-strip-types --test test/*.test.ts
+# 门禁 2：含 test/ 的静态类型检查（tsconfig.test.json 覆盖 src 与 test）
+pnpm typecheck:test
 
 # 门禁 3：双步构建（tsc 声明导出 + tsdown 产物构建）
+# 必须先 build 再跑单测：client-manifest 会断言 lib/ 产物比 src/ 新。
 pnpm build
 
-# 门禁 4：发布包清单自检
-npm pack --dry-run
+# 门禁 4：纯函数单元测试集（全绿；跑测试前必须先 build）
+node --experimental-strip-types --test test/*.test.ts
+
+# 门禁 5：发布包清单门禁（npm pack 干跑 + 共享脚本双向校验）
+npm pack --dry-run --json --ignore-scripts > pack.json
+node scripts/verify-pack-manifest.mjs pack.json   # 用后删除 pack.json（已被 .gitignore 忽略）
+
+# 门禁 6：README 徽章与 engines.dsh 同源
+node scripts/update-badges.mjs --check
+
+# 门禁 7：主题令牌门禁对照仓库内 rc.4 固定快照（CI 无条件执行）
+# 开发机需要在线宿主对照时可用 DSH_UI_THEME_DIR 指定 ui-theme styles 目录并跑 pnpm verify:tokens。
+pnpm verify:tokens test/fixtures/ui-theme-rc4
 ```
 
 ## 提交规范
