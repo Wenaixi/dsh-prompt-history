@@ -17,5 +17,6 @@
         maxHistoryItems: 100
         relativeTime: true
         fuzzyMatch: true
+        historyScope: workspace
         globalHistory: false
         ignoreLeadingSpace: false

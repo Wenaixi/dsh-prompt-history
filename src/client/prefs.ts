@@ -9,9 +9,14 @@ import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-
 /** 复制方式：关闭、工具栏按钮、选中即自动复制。 */
 export type CopyMode = 'off' | 'toolbar' | 'auto'
 
+/** 上下键历史的三种作用域：仅当前会话 / 同一工作区（默认）/ 所有会话。 */
+export type HistoryScope = 'session' | 'workspace' | 'global'
+
+export const HISTORY_SCOPES: readonly HistoryScope[] = ['session', 'workspace', 'global']
+
 /** 一条路径寻址的字段写入操作，形状与宿主 remote.settings 的线格式一致。 */
 export type PrefOp =
-  | { op: 'set'; path: string[]; value: boolean | number | CopyMode }
+  | { op: 'set'; path: string[]; value: boolean | number | CopyMode | HistoryScope }
   | { op: 'unset'; path: string[] }
 
 /** 插件的用户偏好，字段名与宿主 Config schema 一一对应。 */
@@ -30,7 +35,9 @@ export interface PluginPrefs {
   relativeTime: boolean
   /** 历史列表过滤是否允许字符子序列模糊匹配。 */
   fuzzyMatch: boolean
-  /** 是否显式开启跨会话共享；默认关闭，每个会话各自持久化。 */
+  /** 上下键历史作用域：仅当前会话 / 同一工作区（默认）/ 所有会话。 */
+  historyScope: HistoryScope
+  /** 旧版布尔开关的兼容镜像：等于 historyScope === 'global'。 */
   globalHistory: boolean
   /** 以空格开头的提示词不记录入历史（对齐 Bash ignorespace）。 */
   ignoreLeadingSpace: boolean
@@ -44,6 +51,7 @@ export const DEFAULT_PREFS: PluginPrefs = {
   maxHistoryItems: 100,
   relativeTime: true,
   fuzzyMatch: true,
+  historyScope: 'workspace',
   globalHistory: false,
   ignoreLeadingSpace: false,
 }
@@ -92,8 +100,8 @@ export function historyLimitChoices(current: number, presets: readonly number[])
 /** 字段写入顺序固定，便于宿主合并与回读时逐字段比对。 */
 const FIELDS = [
   'copyMode', 'rightClickPaste', 'historyEnabled', 'doubleEsc',
-  'maxHistoryItems', 'relativeTime', 'fuzzyMatch', 'globalHistory',
-  'ignoreLeadingSpace',
+  'maxHistoryItems', 'relativeTime', 'fuzzyMatch', 'historyScope',
+  'globalHistory', 'ignoreLeadingSpace',
 ] as const
 
 /** 旧版浏览器配置里已被 copyMode 取代的字段。 */
@@ -109,6 +117,22 @@ function copyModeOf(value: unknown, legacy?: unknown): CopyMode {
   if (value === 'off' || value === 'auto' || value === 'toolbar') return value
   // 旧字段 copyOnSelect=true 表示选中即复制，false 表示只用工具栏。
   return typeof legacy === 'boolean' ? (legacy ? 'auto' : 'toolbar') : DEFAULT_PREFS.copyMode
+}
+
+/**
+ * 解析上下键历史作用域。
+ *
+ * 新字段是唯一真源；旧版 `globalHistory: true` 在未显式选择 session 时迁移为
+ * global（即使用户配置里已有默认的 workspace）。显式非 workspace 的
+ * historyScope 优先，避免旧镜像字段残留把用户新选择覆盖掉。
+ */
+function historyScopeOf(raw: Record<string, unknown>, fallback: HistoryScope): HistoryScope {
+  const explicit = raw.historyScope === 'session' || raw.historyScope === 'workspace' || raw.historyScope === 'global'
+    ? raw.historyScope
+    : undefined
+  if (explicit !== undefined && explicit !== 'workspace') return explicit
+  if (raw.globalHistory === true) return 'global'
+  return explicit ?? fallback
 }
 
 function boolOf(value: unknown, fallback: boolean): boolean {
@@ -131,6 +155,7 @@ function intOf(value: unknown, fallback: number): number {
  */
 export function normalizePrefs(raw: unknown): PluginPrefs {
   if (!isRecord(raw)) return { ...DEFAULT_PREFS }
+  const historyScope = historyScopeOf(raw, DEFAULT_PREFS.historyScope)
   return {
     copyMode: copyModeOf(raw.copyMode),
     rightClickPaste: boolOf(raw.rightClickPaste, DEFAULT_PREFS.rightClickPaste),
@@ -139,7 +164,8 @@ export function normalizePrefs(raw: unknown): PluginPrefs {
     maxHistoryItems: intOf(raw.maxHistoryItems, DEFAULT_PREFS.maxHistoryItems),
     relativeTime: boolOf(raw.relativeTime, DEFAULT_PREFS.relativeTime),
     fuzzyMatch: boolOf(raw.fuzzyMatch, DEFAULT_PREFS.fuzzyMatch),
-    globalHistory: boolOf(raw.globalHistory, DEFAULT_PREFS.globalHistory),
+    historyScope,
+    globalHistory: historyScope === 'global',
     ignoreLeadingSpace: boolOf(raw.ignoreLeadingSpace, DEFAULT_PREFS.ignoreLeadingSpace),
   }
 }
@@ -151,6 +177,7 @@ export function parseLegacyPrefs(raw: string | null | undefined): PluginPrefs {
     const parsed: unknown = JSON.parse(raw)
     if (!isRecord(parsed)) return { ...DEFAULT_PREFS }
     const legacy = parsed as LegacyPrefs
+    const historyScope = historyScopeOf(parsed, DEFAULT_PREFS.historyScope)
     return {
       copyMode: copyModeOf(parsed.copyMode, legacy.copyOnSelect),
       rightClickPaste: boolOf(parsed.rightClickPaste, DEFAULT_PREFS.rightClickPaste),
@@ -159,7 +186,8 @@ export function parseLegacyPrefs(raw: string | null | undefined): PluginPrefs {
       maxHistoryItems: intOf(parsed.maxHistoryItems, DEFAULT_PREFS.maxHistoryItems),
       relativeTime: boolOf(parsed.relativeTime, DEFAULT_PREFS.relativeTime),
       fuzzyMatch: boolOf(parsed.fuzzyMatch, DEFAULT_PREFS.fuzzyMatch),
-      globalHistory: boolOf(parsed.globalHistory, DEFAULT_PREFS.globalHistory),
+      historyScope,
+      globalHistory: historyScope === 'global',
       ignoreLeadingSpace: boolOf(parsed.ignoreLeadingSpace, DEFAULT_PREFS.ignoreLeadingSpace),
     }
   } catch {
@@ -191,8 +219,12 @@ export function prefsEqual(a: PluginPrefs, b: PluginPrefs): boolean {
 /**
  * 草稿与当前值的差异写入操作：只写真正变化的字段，未变的字段不重申。
  */
-export function draftDiffOps(draft: PluginPrefs, current: PluginPrefs): PrefOp[] {
-  return FIELDS.filter((field) => draft[field] !== current[field])
+export function draftDiffOps(
+  draft: PluginPrefs,
+  current: PluginPrefs,
+  fields: readonly PrefField[] = FIELDS,
+): PrefOp[] {
+  return fields.filter((field) => draft[field] !== current[field])
     .map((field) => ({ op: 'set' as const, path: [field], value: draft[field] }))
 }
 
@@ -218,6 +250,20 @@ export function userOverrideUnsetOps(user: unknown): PrefOp[] {
 
 /** 一条偏好字段名。 */
 export type PrefField = keyof PluginPrefs
+
+/** 预设只改体验类字段，不碰上下键历史作用域（含旧版兼容镜像）。 */
+export const PRESET_FIELDS: readonly PrefField[] = ['copyMode', 'rightClickPaste', 'historyEnabled', 'doubleEsc',
+  'maxHistoryItems', 'relativeTime', 'fuzzyMatch', 'ignoreLeadingSpace']
+
+/** 预设是否命中：只看体验字段，忽略用户独立选择的历史作用域。 */
+export function presetMatches(current: PluginPrefs, preset: PluginPrefs): boolean {
+  return PRESET_FIELDS.every((field) => current[field] === preset[field])
+}
+
+/** 应用预设的差量写入：绝不改动 historyScope 与 globalHistory。 */
+export function presetDiffOps(preset: PluginPrefs, current: PluginPrefs): PrefOp[] {
+  return draftDiffOps(preset, current, PRESET_FIELDS)
+}
 
 
 /**
@@ -272,13 +318,15 @@ export function analyzeConfigHealth(raw: unknown, userLayer?: unknown): ConfigHe
     }
   }
 
-  // 1. 检查 9 个标准字段的完整性与类型有效性
+  // 1. 检查 10 个标准字段的完整性与类型有效性
   for (const field of FIELDS) {
     if (!(field in raw) || raw[field] === undefined) {
       missingKeys.push(field)
     } else {
       const val = raw[field]
-      if (field === 'copyMode') {
+      if (field === 'historyScope') {
+        if (val !== 'session' && val !== 'workspace' && val !== 'global') invalidKeys.push(field)
+      } else if (field === 'copyMode') {
         if (val !== 'off' && val !== 'toolbar' && val !== 'auto') invalidKeys.push(field)
       } else if (field === 'maxHistoryItems') {
         // 与 normalizePrefs / extractValidConfig 共用唯一口径：
@@ -379,8 +427,15 @@ export function extractValidConfig(raw: unknown, fallback: PluginPrefs = DEFAULT
     maxHistoryItems,
     relativeTime: extractBool('relativeTime'),
     fuzzyMatch: extractBool('fuzzyMatch'),
-    globalHistory: extractBool('globalHistory'),
+    historyScope: historyScopeOf(raw, fallback.historyScope),
+    globalHistory: false,
     ignoreLeadingSpace: extractBool('ignoreLeadingSpace'),
+  }
+  prefs.globalHistory = prefs.historyScope === 'global'
+  if (raw.historyScope === 'session' || raw.historyScope === 'workspace' || raw.historyScope === 'global') {
+    salvagedCount++
+  } else {
+    repairs.push(`historyScope 无效或缺失，采用 ${prefs.historyScope}`)
   }
 
   return { prefs, salvagedCount, repairs }

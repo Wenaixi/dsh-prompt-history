@@ -7,7 +7,7 @@
  * 浮层 DOM 渲染由 HistoryOverlayController 接管。本模块采用 Coordinator 模式，
  * 拆解为 3 个单一职责的正交 Hooks，消灭发散式变化坏味道。
  */
-import React, { useCallback, useEffect, useMemo, useRef } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { getPrefs, subscribePrefsNow } from './prefs.ts'
@@ -22,6 +22,7 @@ import {
 import { relativeAgeText } from './history-model.ts'
 import { T } from './i18n.ts'
 import { promptMessage, type PromptMessage } from './nodes.ts'
+import { getWorkspaceSnapshot, subscribeWorkspaces, workspaceMembershipOf } from './workspace-context.ts'
 import { draftForSubmission, nextLastNonEmptyDraft, type LastNonEmptyDraft } from './draft-submission.ts'
 import {
   COMPOSER_CARD, composerCardOf, editorHost,
@@ -418,6 +419,11 @@ function usePromptHistoryHotkeys(params: {
 
 export function InputHistory(props: InputHistoryProps): React.JSX.Element {
   const { useInput, useSession, useConversation, inputActions, sessionId } = props
+  const workspaceSnapshot = useSyncExternalStore(subscribeWorkspaces, getWorkspaceSnapshot, getWorkspaceSnapshot)
+  const workspace = useMemo(() => workspaceMembershipOf(workspaceSnapshot, sessionId), [workspaceSnapshot, sessionId])
+  const workspaceId = workspace?.workspaceId ?? null
+  const workspaceMembers = workspace?.sessionIds
+  const workspaceMembersKey = workspaceMembers?.join('\u0000') ?? ''
 
   // 隐藏标记渲染在本实例所属的 composer 卡片内。document 级监听没有
   // 「我是谁」的上下文，靠它 closest 反查自己的卡片，才能丢弃别的会话事件。
@@ -628,9 +634,11 @@ export function InputHistory(props: InputHistoryProps): React.JSX.Element {
 
   // 会话切换：重置引擎状态并关闭浮层
   useEffect(() => {
-    engine.switchSession(sessionId)
+    engine.switchSession(sessionId, workspaceId, workspaceMembers)
     overlay.hide()
-  }, [engine, sessionId, overlay])
+    // workspaceMembers 由 useMemo 绑定同一快照，key 代表内容变化，避免每次渲染无谓重绑。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engine, sessionId, workspaceId, workspaceMembersKey, overlay])
 
   // removed 是瞬时标志（SessionSnapshot 契约：会话重新列出时宿主会把它翻回
   // false），不是永久删除信号。它只用于暂停下方的吸收与巡检，绝不能清理持久化
@@ -643,10 +651,11 @@ export function InputHistory(props: InputHistoryProps): React.JSX.Element {
     const prev = sessionRemovedRef.current
     sessionRemovedRef.current = { sessionId, removed }
     if (prev.sessionId === sessionId && prev.removed && !removed) {
-      engine.switchSession(sessionId)
+      engine.switchSession(sessionId, workspaceId, workspaceMembers)
       overlay.hide()
     }
-  }, [engine, removed, sessionId, overlay])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engine, removed, sessionId, workspaceId, workspaceMembersKey, overlay])
 
   // 消息流实时响应式吸收：只要宿主消息就绪，立即执行吸收。
   // 默认模式只写当前会话键，不自动读取或搬迁旧版全局键；跨会话共享仅在用户显式开启后生效。

@@ -38,7 +38,7 @@ function currentChangelogSection(text: string): string {
   return sections.find((section) => /^\[\d+\.\d+\.\d+\]/.test(section)) ?? ''
 }
 
-test('D1 README 如实区分全局键合并写与会话键整环覆盖；全局键后写者不覆盖先写者', () => {
+test('D1 README 如实描述会话日志唯一真源与整环覆盖写；多实例全局视图聚合双方日志', () => {
   const enText = read('README.md')
   const zhText = read('README.zh.md')
   assert.equal(enText.includes('across sessions and tabs'), false,
@@ -46,23 +46,29 @@ test('D1 README 如实区分全局键合并写与会话键整环覆盖；全局�
   assert.equal(zhText.includes('跨窗口与跨会话无缝共享'), false,
     'README.zh.md 不得宣称跨窗口无缝共享（history-engine.ts 的读-改-写不是原子锁）')
 
-  // 存储语义必须按作用域如实描述：只有全局键在读盘后合并，
-  // 会话键是整环覆盖（persistCurrent 的两个分支）。
-  assert.match(enText, /global key[^.]*merge with records already on disk/i,
-    'README.md 必须写明全局键写入前会与盘上记录合并')
+  // 新模型：会话日志是唯一真源，工作区/全局视图从会话日志聚合派生；
+  // 会话键仍是整环覆盖写，不能谎称跨标签页同步。
   assert.match(enText, /per-session key is a whole-ring overwrite/i,
     'README.md 必须写明会话键是整环覆盖写')
-  assert.match(zhText, /全局键[^。]*合并/,
-    'README.zh.md 必须写明全局键写入前会与盘上记录合并')
   assert.match(zhText, /会话键[^。]*整环覆盖/,
     'README.zh.md 必须写明会话键是整环覆盖写')
+  assert.match(enText, /workspace[^.]*aggregat[^.]*session logs?/i,
+    'README.md 必须写明工作区视图聚合成员会话日志')
+  assert.match(zhText, /工作区[^。]*聚合[^。]*会话日志/,
+    'README.zh.md 必须写明工作区视图聚合成员会话日志')
 
-  // 语义断言：两个实例共享同一个全局键，后写者必须合并盘上记录。
-  // 撤掉 persistCurrent 全局分支的 storage.load() 时这里会变红。
-  let records: HistoryRecord[] = []
+  // 语义断言：两个实例各写自己的会话日志，全局视图由 listSessions 聚合双方记录。
+  const records = new Map<string, HistoryRecord[]>()
+  const keyOf = (scope?: string): string => scope !== undefined && scope !== '' ? `session:${scope}` : 'global'
   const storage: StorageDriver = {
-    load: () => records,
-    save: (next) => { records = [...next]; return true },
+    load: (scope) => [...(records.get(keyOf(scope)) ?? [])],
+    save: (next, scope) => {
+      records.set(keyOf(scope), [...next])
+      return true
+    },
+    listSessions: () => [...records.entries()]
+      .filter(([key]) => key.startsWith('session:'))
+      .map(([key, list]) => ({ sessionId: key.slice('session:'.length), records: [...list] })),
   }
   const config = {
     historyEnabled: true,
@@ -78,10 +84,12 @@ test('D1 README 如实区分全局键合并写与会话键整环覆盖；全局�
   first.recordPrompt('from first', 1000)
   second.recordPrompt('from second', 2000)
   assert.deepEqual(
-    storage.load().map((record) => record.text),
+    second.getHistory().map((record) => record.text),
     ['from first', 'from second'],
-    '全局键是多实例共享的单份存储：后写者不得整环覆盖先写者的记录',
+    '全局视图聚合全部会话日志：后写实例不得让先写实例的记录消失',
   )
+  assert.deepEqual(storage.load('sess-first').map((record) => record.text), ['from first'])
+  assert.deepEqual(storage.load('sess-second').map((record) => record.text), ['from second'])
 })
 
 test('D2 README 与 CLAUDE.md 的相对时间示例使用本地化文案而非 5m/3h/2d', () => {
@@ -272,7 +280,7 @@ test('D14 英文 README 配置表的设置名与 locales.ts 的 en 文案逐行�
     maxHistoryItems: 'settings.row.maxHistory',
     relativeTime: 'settings.row.relativeTime',
     fuzzyMatch: 'settings.row.fuzzy',
-    globalHistory: 'settings.row.global',
+    historyScope: 'settings.row.scope',
     rightClickPaste: 'settings.row.paste',
     ignoreLeadingSpace: 'settings.row.ignoreSpace',
   }
@@ -418,15 +426,14 @@ test('D22 双语 README 澄清 npm 包名带 scope，无 scope 的同名包是�
   }
 })
 
-test('D23 CHANGELOG 的 [Unreleased] 段记录 engines.node 收窄且与 package.json 同源', () => {
+test('D23 CHANGELOG 最近一次 engines.node 说明与 package.json 同源', () => {
   // engines.node 是安装门禁：区间收窄后，只读 CHANGELOG 的用户必须能查到变化，
   // 否则在 Node 22 或 25 上被拦下却找不到任何说明。
   const pkg = JSON.parse(read('package.json')) as { engines: { node: string } }
-  const unreleased = currentChangelogSection(read('CHANGELOG.md'))
-  assert.ok(unreleased.includes('engines.node'),
-    '[Unreleased] 段必须记录 engines.node 的变化')
-  assert.ok(unreleased.includes(pkg.engines.node),
-    `[Unreleased] 段必须写出与 package.json 完全一致的区间字符串「${pkg.engines.node}」`)
+  const note = read('CHANGELOG.md').split(/^## /m).slice(1)
+    .find((section) => /^\[\d+\.\d+\.\d+\]/.test(section) && section.includes('engines.node')) ?? ''
+  assert.ok(note.includes(pkg.engines.node),
+    `最近一次 engines.node 记录必须写出与 package.json 完全一致的区间字符串「${pkg.engines.node}」`)
 })
 
 test('D24 英文 README 引用的 Esc 提示与字典 en 文案一致', () => {

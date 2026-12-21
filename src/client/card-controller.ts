@@ -85,6 +85,8 @@ function applyOpsToPrefs(prefs: PluginPrefs, ops: readonly PrefOp[]): PluginPref
     if (field === undefined || !(field in next)) continue
     Object.assign(next, { [field]: op.op === 'set' ? op.value : DEFAULT_PREFS[field as PrefField] })
   }
+  // historyScope 是新真源，旧版 globalHistory 镜像字段在乐观草稿里始终与它一致。
+  next.globalHistory = next.historyScope === 'global'
   return next
 }
 

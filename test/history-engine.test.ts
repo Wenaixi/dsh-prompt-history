@@ -45,6 +45,14 @@ class MockStorage implements StorageDriver {
     }
     this.stores.delete(scope)
   }
+
+  /** 与 DEFAULT_STORAGE.listSessions 同语义：枚举全部会话日志，供全局视图聚合。 */
+  listSessions(): ReadonlyArray<{ readonly sessionId: string; readonly records: readonly HistoryRecord[] }> {
+    return [...this.stores.entries()].map(([sessionId, records]) => ({
+      sessionId,
+      records: [...records],
+    }))
+  }
 }
 
 /** 可模拟 localStorage 配额失败的存储：failNextSave 只影响下一次写入。 */
@@ -366,6 +374,7 @@ test('8. 跨会话容量 FIFO 截断与消息流去重', () => {
     storage,
     new MockClock()
   )
+  engine.switchSession('sess-8')
 
   // 灌入 4 条消息（超出 cap=3）
   engine.ingestMessages([
@@ -378,8 +387,9 @@ test('8. 跨会话容量 FIFO 截断与消息流去重', () => {
   const history = engine.getHistory()
   assert.equal(history.length, 3)
   assert.deepEqual(history.map(h => h.text), ['m2', 'm3', 'm4'], '最旧的 m1 应被 FIFO 丢弃')
-  // 持久化存储同步更新
-  assert.equal(storage.records.length, 3)
+  // 唯一真源是该会话的日志；不写额外的全局缓存副本。
+  assert.equal(storage.load('sess-8').length, 3)
+  assert.equal(storage.load().length, 0)
 })
 
 test('9. ignoreLeadingSpace 隐私特性：前导空格提示词不记录入历史', () => {  const engine = new PromptHistoryEngine(
@@ -1017,25 +1027,32 @@ test('25. 多行输入非首行/非末行绝对不拦截：保留给输入框内
   assert.equal(resCtrlP.handled, false, '非首行按 Ctrl+P 绝对不拦截')
 })
 
-test('updateConfig 关掉 globalHistory 时把会话键已有记录并入，不静默覆盖', () => {
+test('updateConfig 关掉 globalHistory：只回收本会话来源记录，会话已有记录与全局归档都不丢', () => {
   const clock = new MockClock()
   const storage = new MockStorage()
-  // 全局键里有一条；某个会话键里有另一条（模拟该会话之前留下的历史）
-  storage.save([{ text: 'global only', time: 1, seq: 1 }])
-  storage.save([{ text: 'session only', time: 2, seq: 2 }], 'session-a')
+  const globalArchive: HistoryRecord[] = [
+    { text: 'from A in global', time: 1, seq: 1, sourceSessionId: 'session-a' },
+    { text: 'from B in global', time: 2, seq: 1, sourceSessionId: 'session-b' },
+  ]
+  storage.save(globalArchive)
+  storage.save([{ text: 'session only', time: 3, seq: 2 }], 'session-a')
 
   const engine = new PromptHistoryEngine({ ...baseConfig, globalHistory: true }, storage, clock)
   engine.switchSession('session-a')
 
-  // 关闭跨会话记忆：旧实现会把 this.history（此刻是全局列表）写进会话键，
-  // 覆盖掉会话原有的 'session only'。修复后两条都要在。
+  // 关闭跨会话记忆：合并会话私环与全局里本会话来源的记录；别的会话与未知来源不搬进来。
   engine.updateConfig({ globalHistory: false })
 
   const texts = engine.getHistory().map((r) => r.text)
-  assert.ok(texts.includes('global only'), '全局记录不能被丢弃')
+  assert.ok(texts.includes('from A in global'), '全局里属于当前会话的记录必须回收')
   assert.ok(texts.includes('session only'), '会话键原有记录不能被全局列表覆盖')
-  // 关掉跨会话记忆后全局键必须被清空，否则下次再打开会读到上一轮的残留。
-  assert.deepEqual([...storage.records], [], '关→关后全局键应已清空')
+  assert.equal(texts.includes('from B in global'), false, '其他会话的记录不得混入当前会话私环')
+  const archiveAfter = storage.load()
+  assert.ok(archiveAfter.some((r) => r.text === 'from A in global' && r.sourceSessionId === 'session-a'))
+  assert.ok(archiveAfter.some((r) => r.text === 'from B in global' && r.sourceSessionId === 'session-b'),
+    '旧共享作用域保留为归档，其他会话记录不得被关闭操作删除')
+  assert.deepEqual(storage.load('session-a').map((r) => r.text), ['from A in global', 'session only'],
+    '当前会话原有记录与旧全局里归属它的记录都在会话日志中')
 })
 
 test('26. S1 跨会话 seq 串台：globalHistory 下不同会话的同 seq 记录必须都保留', () => {
@@ -1115,25 +1132,24 @@ test('29. S2-6 globalHistory 翻转早于会话绑定：绑定后必须读出全
   )
 })
 
-test('30. 关闭跨会话记忆：全局环里的跨会话 seq 不得把不同提示词当重复吞掉', () => {
+test('30. 关闭跨会话记忆：只回收本会话来源，同 seq 的其他会话记录不串入也不丢失', () => {
   const storage = new MockStorage()
   // 全局环里两条来自不同会话的记录，各自的 seq 都从 1 起算。
-  storage.save([
-    { text: 'A prompt', time: 1000, seq: 1 },
-    { text: 'B prompt', time: 2000, seq: 1 },
-  ])
+  const archive: HistoryRecord[] = [
+    { text: 'A prompt', time: 1000, seq: 1, sourceSessionId: 'sess-A' },
+    { text: 'B prompt', time: 2000, seq: 1, sourceSessionId: 'sess-B' },
+  ]
+  storage.save(archive)
   const engine = new PromptHistoryEngine({ ...baseConfig, globalHistory: true }, storage, new MockClock())
   engine.switchSession('sess-A')
 
   engine.updateConfig({ globalHistory: false })
 
-  const texts = engine.getHistory().map((r) => r.text)
-  assert.equal(texts.length, 2, 'seq 是每会话偏移量，跨会话同 seq 不得判重')
-  assert.ok(texts.includes('A prompt'))
-  assert.ok(texts.includes('B prompt'))
+  assert.deepEqual(storage.load('sess-A').map((r) => r.text), ['A prompt'], '只回收 A 的来源记录且保留 seq 语义')
+  assert.deepEqual(storage.load(), archive, '全局归档完整保留，不能被当重复吞掉')
 })
 
-test('31. historyEnabled 关闭时翻转 globalHistory：迁移照做，重新开启后全局历史可见', () => {
+test('31. historyEnabled 关闭时翻转作用域：不读取或搬迁共享归档，重新开启全局仍可见', () => {
   const storage = new MockStorage()
   storage.save([{ text: 'precious global', time: 1000 }])
   const engine = new PromptHistoryEngine(
@@ -1145,24 +1161,18 @@ test('31. historyEnabled 关闭时翻转 globalHistory：迁移照做，重新�
 
   engine.updateConfig({ globalHistory: false })
 
-  // 迁移是存储位置搬运，与是否记录新历史无关：全局键内容必须并入会话键。
-  // 旧实现因总开关关闭而跳过迁移，全局历史滞留在被放弃的键里，重新开启后
-  // hydrate 读会话键读不到，历史在界面与会话里永久消失。
-  assert.deepEqual(
-    storage.load('sess-off').map((r) => r.text),
-    ['precious global'],
-    '全局历史必须并入当前会话键',
-  )
+  assert.deepEqual(storage.load('sess-off'), [], '关闭期间作用域切换不向会话键抄写共享历史')
+  assert.deepEqual(storage.load().map((r) => r.text), ['precious global'], '全局归档保持原样')
   assert.equal(engine.getHistory().length, 0, '关闭期间历史环保持空，不被迁移填回')
 
   engine.updateConfig({ historyEnabled: true })
-  assert.ok(
-    engine.getHistory().some((r) => r.text === 'precious global'),
-    '重新开启总开关后必须能看到原全局历史',
-  )
+  assert.deepEqual(engine.getHistory(), [], '重新开启时处于会话范围，只读会话私环')
+
+  engine.updateConfig({ globalHistory: true })
+  assert.ok(engine.getHistory().some((r) => r.text === 'precious global'), '切回全局范围仍能读到归档')
 })
 
-test('31b. 同一次补丁同时打开 globalHistory 与 historyEnabled：迁移历史必须可见且写入全局键', () => {
+test('31b. 同一次补丁同时打开 globalHistory 与 historyEnabled：会话日志必须载入并出现在全局聚合视图', () => {
   const storage = new MockStorage()
   storage.save([{ text: 'session prompt', time: 1000, seq: 3 }], 'sess-both')
   const engine = new PromptHistoryEngine(
@@ -1181,13 +1191,10 @@ test('31b. 同一次补丁同时打开 globalHistory 与 historyEnabled：迁移
     ['session prompt'],
     '同时打开两者必须载入会话历史（迁移分支提前 return 时会丢）',
   )
-  assert.deepEqual(
-    storage.load().map((r) => r.text),
-    ['session prompt'],
-    '会话历史必须迁移进全局键',
-  )
-  assert.equal(storage.load()[0]?.sourceSessionId, 'sess-both',
-    '迁移进全局的会话记录必须归属当前会话')
+  assert.deepEqual(storage.load('sess-both').map((r) => r.text), ['session prompt'], '唯一真源仍是会话日志')
+  assert.equal(engine.getHistory()[0]?.sourceSessionId, 'sess-both',
+    '全局聚合视图里的记录必须归属当前会话')
+  assert.deepEqual(storage.load(), [], '不另写会漂移的全局缓存副本')
 })
 
 test('31c. 反向同补丁翻转：关闭 historyEnabled 时必须复位 picker，不卡在 searching', () => {
@@ -1288,11 +1295,11 @@ test('33. 命中超过 SEARCH_VIEW_LIMIT：End 后高亮落在可见最后一行
     'Enter 回填的必须是可见的最后一行')
 })
 
-test('34. 关闭跨会话记忆：会话键写入失败时保留全局键并给出可见提示', () => {
+test('34. 会话日志写入失败：保留内存与本会话旧存储并给出可见提示', () => {
   const storage = new FlakyStorage()
-  storage.save([{ text: 'precious global', time: 1000 }])
+  storage.save([{ text: 'precious existing', time: 1000 }], 'sess-quota')
 
-  const engine = new PromptHistoryEngine({ ...baseConfig, globalHistory: true }, storage, new MockClock())
+  const engine = new PromptHistoryEngine(baseConfig, storage, new MockClock())
   engine.switchSession('sess-quota')
   storage.failNextSave = true
 
@@ -1300,29 +1307,35 @@ test('34. 关闭跨会话记忆：会话键写入失败时保留全局键并给�
   const originalWarn = console.warn
   console.warn = (...args: unknown[]) => { warns.push(args) }
   try {
-    engine.updateConfig({ globalHistory: false })
+    engine.recordPrompt('new prompt', 2000)
   } finally {
     console.warn = originalWarn
   }
 
-  // 旧实现先 remove('') 再写会话键：配额失败时全局历史已经没了。
-  assert.deepEqual(storage.load().map((r) => r.text), ['precious global'], '全局键必须原样保留')
   assert.equal(warns.length, 1, '写入失败必须给出可见提示，而不是静默丢失')
+  assert.deepEqual(engine.getHistory().map((r) => r.text), ['precious existing', 'new prompt'],
+    '失败时内存保留新记录，不丢失已加载历史')
+  assert.deepEqual(storage.load('sess-quota').map((r) => r.text), ['precious existing'],
+    '旧会话日志必须保持原样直到一次成功写入')
 })
 
-test('35. 关闭跨会话记忆：会话键写入成功后全局键才被清空', () => {
+test('35. 关闭跨会话记忆：本会话来源写入会话键，全局归档不被清空', () => {
   const storage = new FlakyStorage()
-  storage.save([{ text: 'precious global', time: 1000 }])
+  const archive: HistoryRecord[] = [
+    { text: 'precious global', time: 1000, sourceSessionId: 'sess-quota-ok' },
+    { text: 'other session', time: 2000, sourceSessionId: 'sess-other' },
+  ]
+  storage.save(archive)
 
   const engine = new PromptHistoryEngine({ ...baseConfig, globalHistory: true }, storage, new MockClock())
   engine.switchSession('sess-quota-ok')
   engine.updateConfig({ globalHistory: false })
 
-  assert.deepEqual(storage.load(), [], '写入成功后全局键应被清空')
+  assert.deepEqual(storage.load(), archive, '全局键保留为无损归档，其他会话记录不为关闭操作陪葬')
   assert.deepEqual(
     storage.load('sess-quota-ok').map((r) => r.text),
     ['precious global'],
-    '历史必须先落到会话键',
+    '本会话来源记录落到会话私环',
   )
 })
 
@@ -1520,6 +1533,7 @@ test('42. 连续重复提交折叠后：迟到回声不另立条目，旧巡检�
 test('43. globalHistory 下周期巡检幂等：同一批消息不反复整环重写存储', () => {
   const storage = new CountingStorage()
   const engine = new PromptHistoryEngine({ ...baseConfig, globalHistory: true }, storage, new MockClock())
+  engine.switchSession('session-43')
   const batch = [
     { seq: 1, text: 'global one', time: 100 },
     { seq: 2, text: 'global two', time: 200 },
@@ -1534,18 +1548,17 @@ test('43. globalHistory 下周期巡检幂等：同一批消息不反复整环�
   assert.equal(storage.saveCalls, 1, '后续巡检不得再整环重写 localStorage')
 })
 
-test('43b. globalHistory 持久化：写全局键时把当前会话作为 protectScope 交给存储驱动', () => {
-  // persistCurrent 在全局模式下是 save(history, undefined, currentSessionId)：
-  // 第三个参数让存储层淘汰旧会话键时保住当前会话。替身若只声明两个形参会
-  // 静默丢弃它，这条接线就完全没有测试观察得到。
+test('43b. globalHistory 也只写当前会话日志，不写全局缓存或伪造 protectScope', () => {
   const storage = new MockStorage()
   const engine = new PromptHistoryEngine({ ...baseConfig, globalHistory: true }, storage, new MockClock())
   engine.switchSession('sess-protect')
   engine.recordPrompt('global mode prompt', 1000)
 
   assert.ok(storage.lastSave !== null, '必须真的发生过一次写入')
-  assert.equal(storage.lastSave.scope, undefined, '全局模式写的是全局键')
-  assert.equal(storage.lastSave.protectScope, 'sess-protect', '当前会话键必须作为 protectScope 交给存储驱动')
+  assert.equal(storage.lastSave.scope, 'sess-protect', '全局模式仍把提示词落到所属会话日志')
+  assert.equal(storage.lastSave.protectScope, undefined, '写会话键不需要额外保护其他键')
+  assert.deepEqual(storage.load('sess-protect').map((r) => r.text), ['global mode prompt'])
+  assert.deepEqual(storage.load(), [], '全局视图从会话日志派生，不写全局键')
 })
 
 test('44. DEFAULT_STORAGE：seq 随记录往返，坏 seq 被丢弃', () => {
@@ -1645,22 +1658,23 @@ test('47. 开启跨会话记忆写入失败：保留内存数据并告警', () =
   engine.recordPrompt('keep me', 1000)
   assert.deepEqual(storage.load('sess-enable-global').map((record) => record.text), ['keep me'])
 
+  engine.updateConfig({ globalHistory: true })
   storage.failNextSave = true
   const warns: unknown[][] = []
   const originalWarn = console.warn
   console.warn = (...args: unknown[]) => { warns.push(args) }
   try {
-    engine.updateConfig({ globalHistory: true })
+    engine.recordPrompt('memory only', 2000)
   } finally {
     console.warn = originalWarn
   }
 
   assert.equal(warns.length, 1, '写入失败必须有可见告警，而不是静默丢弃')
-  assert.deepEqual(engine.getHistory().map((record) => record.text), ['keep me'], '失败时内存数据不得回滚')
+  assert.deepEqual(engine.getHistory().map((record) => record.text), ['keep me', 'memory only'], '失败时内存数据不得回滚')
   assert.deepEqual(
     storage.load('sess-enable-global').map((record) => record.text),
     ['keep me'],
-    '会话键的原数据必须原样保留',
+    '本会话旧日志必须原样保留，等待成功重试',
   )
 })
 
@@ -1710,7 +1724,7 @@ test('49. DEFAULT_STORAGE：先写入成功，再淘汰最旧的会话键', () =
   assert.notEqual(backing.getItem('dsh-prompt-history.session:current'), null, '本次写入的键必须保留')
 })
 
-test('50. 多实例共享全局键：后写者必须合并盘上记录，不能覆盖先写者', () => {
+test('50. 多实例全局视图：各自写自己的会话日志，聚合时两条都在且回声按事件融合', () => {
   const storage = new MockStorage()
   const clock = new MockClock()
   const config: PromptHistoryConfig = {
@@ -1727,15 +1741,14 @@ test('50. 多实例共享全局键：后写者必须合并盘上记录，不能�
   second.recordPrompt('from second', 2000)
 
   // 旧实现：second 整环覆盖，first 的记录从存储里消失。
-  assert.deepEqual(
-    storage.load().map((r) => r.text),
-    ['from first', 'from second'],
-    '两个实例的记录都必须留在全局键里',
-  )
+  assert.deepEqual(second.getHistory().map((r) => r.text), ['from first', 'from second'],
+    '全局聚合视图从各会话日志读到两个实例的记录')
+  assert.deepEqual(storage.load('sess-first').map((r) => r.text), ['from first'])
+  assert.deepEqual(storage.load('sess-second').map((r) => r.text), ['from second'])
 
   // 回声把 seq 补到 first 的内存条目上：合并按同一事件对齐，不产生重复。
   first.supplementMessages([{ seq: 7, text: 'from first', time: 1000 }])
-  const persisted = storage.load()
+  const persisted = storage.load('sess-first')
   assert.equal(persisted.filter((r) => r.text === 'from first').length, 1, '同一条目的 seq 回声不得与盘上副本并存')
   assert.equal(persisted.find((r) => r.text === 'from first')?.seq, 7, '合并时采纳权威 seq')
 
@@ -1764,7 +1777,7 @@ test('51. 双击 Esc 存的草稿先 trim：随后提交同文不得留下两条
   assert.equal(engine.getHistory().length, 1, '同一条提示词不得因换行差异重复')
 })
 
-test('52. 关闭跨会话记忆：不得用陈旧内存环覆盖其它实例已写入的全局记录', () => {
+test('52. 关闭跨会话记忆：多实例共享后只回收本实例会话来源，不搬运其他实例会话记录', () => {
   const storage = new MockStorage()
   const clock = new MockClock()
   const globalConfig = { ...baseConfig, globalHistory: true, ignoreLeadingSpace: false }
@@ -1777,15 +1790,15 @@ test('52. 关闭跨会话记忆：不得用陈旧内存环覆盖其它实例已�
   first.recordPrompt('written by A', 1000)
   // second 在 first 之后写入：first 的内存环里没有这条记录。
   second.recordPrompt('written by B', 2000)
-  assert.deepEqual(storage.load().map((r) => r.text), ['written by A', 'written by B'])
+  assert.deepEqual(second.getHistory().map((r) => r.text), ['written by A', 'written by B'])
 
   first.updateConfig({ globalHistory: false })
 
   const session = storage.load('sess-A').map((r) => r.text)
-  assert.ok(session.includes('written by B'),
-    '其它实例已写入全局键的记录必须在关闭跨会话记忆时并入会话键，不能被陈旧内存环删掉')
-  assert.ok(session.includes('written by A'))
-  assert.deepEqual([...storage.load()], [], '迁移成功后才清空全局键')
+  assert.deepEqual(session, ['written by A'], '会话 A 只回收 A 的来源记录')
+  assert.deepEqual(storage.load('sess-A').map((r) => r.text), ['written by A'], 'A 的会话日志保留 A 自己的记录')
+  assert.deepEqual(storage.load('sess-B').map((r) => r.text), ['written by B'], 'B 的会话日志保留 B 自己的记录')
+  assert.deepEqual(second.getHistory().map((r) => r.text), ['written by A', 'written by B'], '全局视图仍聚合双方历史')
 })
 
 test('53. 搜索面板打开期间历史变化：Enter 采纳屏幕高亮过的条目，不现算新快照', () => {
@@ -2150,7 +2163,8 @@ test('PH-A-01a 全局跨会话同文同 seq 都保留', () => {
   const same = engine.getHistory().filter((r) => r.text === '继续')
   assert.equal(same.length, 2)
   assert.deepEqual(same.map((r) => r.time).sort((a, b) => a - b), [1000, 9000])
-  assert.equal(storage.load().filter((r) => r.text === '继续').length, 2)
+  assert.equal(storage.load('A').filter((r) => r.text === '继续').length, 1)
+  assert.equal(storage.load('B').filter((r) => r.text === '继续').length, 1)
 })
 
 test('PH-A-01b 全局同文不同 seq 5 秒内不融合', () => {
@@ -2173,7 +2187,7 @@ test('PH-A-01c 两引擎预 hydrate 写盘同文同 seq 保留两条', () => {
   b.switchSession('B')
   a.recordPrompt('继续', 1000, 1)
   b.recordPrompt('继续', 9000, 1)
-  const disk = storage.load().filter((r) => r.text === '继续')
+  const disk = [...storage.load('A'), ...storage.load('B')].filter((r) => r.text === '继续')
   assert.equal(disk.length, 2)
   assert.deepEqual(disk.map((r) => r.time).sort((x, y) => x - y), [1000, 9000])
   assert.equal(a.getHistory().find((r) => r.text === '继续')?.time, 1000)
@@ -2199,12 +2213,14 @@ test('PH-A-01e recordPrompt 全局跨会话同文不折叠', () => {
   engine.switchSession('B')
   engine.recordPrompt('继续', 9000)
   assert.equal(engine.getHistory().filter((r) => r.text === '继续').length, 2)
-  assert.equal(storage.load().filter((r) => r.text === '继续').length, 2)
+  assert.equal(storage.load('A').filter((r) => r.text === '继续').length, 1)
+  assert.equal(storage.load('B').filter((r) => r.text === '继续').length, 1)
   engine.recordPrompt('继续', 9500)
   const same = engine.getHistory().filter((r) => r.text === '继续')
   assert.equal(same.length, 2)
   assert.deepEqual(same.map((r) => r.time).sort((a, b) => a - b), [1000, 9500])
-  assert.deepEqual(storage.load().filter((r) => r.text === '继续').map((r) => r.time).sort((a, b) => a - b), [1000, 9500])
+  assert.equal(storage.load('B').filter((r) => r.text === '继续').length, 1)
+  assert.equal(storage.load('B').find((r) => r.text === '继续')?.time, 9500)
 })
 
 test('PH-A-01f 全局同会话乐观回声仍融合且相邻同文仍折叠', () => {
@@ -2218,7 +2234,7 @@ test('PH-A-01f 全局同会话乐观回声仍融合且相邻同文仍折叠', ()
   assert.equal(same[0]?.seq, 5)
   engine.recordPrompt('x', 1500)
   assert.equal(engine.getHistory().filter((r) => r.text === 'x').length, 1)
-  assert.equal(storage.load().filter((r) => r.text === 'x').length, 1)
+  assert.equal(storage.load('A').filter((r) => r.text === 'x').length, 1)
 })
 
 test('PH-A-01g 旧无来源全局记录与新来源记录不同源不合并', () => {
@@ -2229,9 +2245,11 @@ test('PH-A-01g 旧无来源全局记录与新来源记录不同源不合并', ()
   assert.equal(engine.getHistory().length, 1)
   engine.recordPrompt('old', 9000, 1)
   assert.equal(engine.getHistory().filter((r) => r.text === 'old').length, 2)
-  const disk = storage.load().filter((r) => r.text === 'old')
-  assert.equal(disk.length, 2)
-  assert.deepEqual(disk.map((r) => r.time).sort((a, b) => a - b), [1000, 9000])
+  const sessionDisk = storage.load('A').filter((r) => r.text === 'old')
+  assert.equal(sessionDisk.length, 1)
+  assert.equal(sessionDisk[0]?.time, 9000)
+  assert.deepEqual(storage.load().filter((r) => r.text === 'old').map((r) => r.time), [1000],
+    '旧无来源全局归档保持原样，不与新会话日志合并或删除')
 })
 
 test('PH-A-01h 显式开启跨会话记忆才读取旧全局记录，重复 seq 不丢', () => {
@@ -2251,7 +2269,7 @@ test('PH-A-01h 显式开启跨会话记忆才读取旧全局记录，重复 seq 
   assert.deepEqual(storage.load(), legacy, '显式开启后重复 seq 的旧记录仍完整保留')
 })
 
-test('PH-A-01i 开→关迁移同文同 seq 不丢', () => {
+test('PH-A-01i 开→关只回收本会话同文同 seq 记录，其他会话保留在全局归档', () => {
   const storage = new MockStorage()
   const cfg = { ...baseConfig, globalHistory: true }
   const a = new PromptHistoryEngine(cfg, storage, new MockClock())
@@ -2262,9 +2280,11 @@ test('PH-A-01i 开→关迁移同文同 seq 不丢', () => {
   b.recordPrompt('same', 9000, 1)
   a.updateConfig({ globalHistory: false })
   const migrated = storage.load('sess-A')
-  assert.equal(migrated.filter((r) => r.text === 'same').length, 2)
-  assert.equal(storage.load().length, 0)
-  assert.equal(migrated.some((r) => r.sourceSessionId !== undefined || r.seq !== undefined), false)
+  assert.equal(migrated.filter((r) => r.text === 'same').length, 1, '会话 A 只保留自己的同 seq 记录')
+  assert.equal(storage.load('sess-B').filter((r) => r.text === 'same').length, 1, '会话 B 的日志也完整保留')
+  assert.deepEqual(storage.load(), [], '新版本不把会话记录写到全局键')
+  assert.equal(migrated.some((r) => r.sourceSessionId !== undefined || r.sourceWorkspaceId !== undefined), false)
+  assert.equal(migrated[0]?.seq, 1, '本会话私环保留权威 seq 用于后续去重')
 })
 
 // ---------------------------------------------------------------------------
@@ -2349,15 +2369,16 @@ test('PH-A-01j 单会话旧记录关→开迁移后同会话回声融合且刷�
     assert.equal(engine.getHistory()[0]?.seq, 1)
     assert.equal(engine.getHistory()[0]?.time, 1100)
     assert.equal(engine.getHistory()[0]?.sourceSessionId, 'A')
-    assert.equal(DEFAULT_STORAGE.load().length, 1)
-    assert.equal(DEFAULT_STORAGE.load()[0]?.time, 1100)
-    assert.equal(DEFAULT_STORAGE.load()[0]?.seq, 1)
+    assert.equal(DEFAULT_STORAGE.load('A').length, 1)
+    assert.equal(DEFAULT_STORAGE.load('A')[0]?.time, 1100)
+    assert.equal(DEFAULT_STORAGE.load('A')[0]?.seq, 1)
+    assert.equal(DEFAULT_STORAGE.load().length, 0, '新版本不写全局缓存键')
 
     engine.recordPrompt('x', 2000)
     assert.equal(engine.getHistory().length, 1, '同会话相邻同文提交必须折叠为一条')
     assert.equal(engine.getHistory()[0]?.time, 2000)
-    assert.equal(DEFAULT_STORAGE.load().length, 1)
-    assert.equal(DEFAULT_STORAGE.load()[0]?.time, 2000)
+    assert.equal(DEFAULT_STORAGE.load('A').length, 1)
+    assert.equal(DEFAULT_STORAGE.load('A')[0]?.time, 2000)
 
     const refreshed = new PromptHistoryEngine({ ...cfg, globalHistory: true }, DEFAULT_STORAGE, clock)
     refreshed.switchSession('A')
@@ -2381,8 +2402,8 @@ test('PH-A-01k 单会话旧记录关→开迁移后相邻同文直接折叠，�
     assert.equal(engine.getHistory().filter((r) => r.text === 'same').length, 1)
     assert.equal(engine.getHistory()[0]?.time, 1500)
     assert.equal(engine.getHistory()[0]?.sourceSessionId, 'A')
-    assert.equal(DEFAULT_STORAGE.load().filter((r) => r.text === 'same').length, 1)
-    assert.equal(DEFAULT_STORAGE.load()[0]?.time, 1500)
+    assert.equal(DEFAULT_STORAGE.load('A').filter((r) => r.text === 'same').length, 1)
+    assert.equal(DEFAULT_STORAGE.load('A')[0]?.time, 1500)
 
     // 另一会话的同文仍是独立事件，不得因迁移来源归属而被吞并。
     engine.switchSession('B')
@@ -2390,7 +2411,9 @@ test('PH-A-01k 单会话旧记录关→开迁移后相邻同文直接折叠，�
     const same = engine.getHistory().filter((r) => r.text === 'same')
     assert.equal(same.length, 2)
     assert.deepEqual(same.map((r) => r.time).sort((a, b) => a - b), [1500, 9000])
-    assert.equal(DEFAULT_STORAGE.load().filter((r) => r.text === 'same').length, 2)
+    assert.equal(DEFAULT_STORAGE.load('A').filter((r) => r.text === 'same').length, 1)
+    assert.equal(DEFAULT_STORAGE.load('B').filter((r) => r.text === 'same').length, 1)
+    assert.equal(DEFAULT_STORAGE.load().length, 0, '新版本不把跨会话记录写到全局键')
   })
 })
 
@@ -2424,10 +2447,7 @@ test('R39-15b. 载入存储时无 seq 的同文本同时间戳记录按同一事
   assert.equal(engine.getHistory().length, 1, '同文本同时间戳必须合并为一条')
 })
 
-test('R39-16. 浏览中一次配置补丁同时迁移全局并缩容：↓ 越界必须恢复浏览前草稿', () => {
-  // 单独的 updateConfig 缩容会先夹取 browse.step（第 548 行），守卫因此不可达；
-  // 但跨会话迁移分支在夹取之前就 return，同一次补丁里带上更小容量时历史会被裁短
-  // 而 browse.step 保持原值。这是守卫真正要防的路径：↓ 绝不能把空串写回输入框。
+test('R39-16. 浏览中变更作用域与容量：退出浏览态，随后 ↓ 不得写回空串', () => {
   const engine = new PromptHistoryEngine(
     { ...baseConfig, maxHistoryItems: 20 },
     new MockStorage(),
@@ -2456,8 +2476,9 @@ test('R39-16. 浏览中一次配置补丁同时迁移全局并缩容：↓ 越�
   const down = engine.onKeyDown({
     key: 'ArrowDown', currentDraft: current, isCaretOnFirstLine: true, isCaretOnLastLine: true,
   })
-  assert.deepEqual(down.action, { type: 'set-draft', text: 'my draft', caret: 'end' },
-    '越界的 ↓ 必须恢复浏览前草稿，而不是写入空串')
+  assert.equal(engine.getMode(), 'idle', '作用域切换后主动退出浏览态，旧步进不再指向新共享环')
+  assert.deepEqual(down, { handled: false, action: { type: 'none' } },
+    '↓ 交还宿主且绝不写入空草稿')
 })
 
 test('R39-18. doubleEsc=false：Esc 完全交还宿主，不记待定态、不改历史', () => {

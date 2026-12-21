@@ -23,6 +23,7 @@ import { bindHostForm } from './prefs.ts'
 import { releaseFeedback, retainFeedback } from './feedback.ts'
 import { hasInlineSlash } from './claim-guard.ts'
 import { installInputTriggerPatch, type TriggerService } from './input-triggers.ts'
+import { bindWorkspaces, type WorkspaceListLike } from './workspace-context.ts'
 
 /** 宿主 Settings 命名空间：等于 Loader 条目 id，与 cordis.patch.yml 的行 id 一致。 */
 const HOST_NS = NS
@@ -99,6 +100,16 @@ export function apply(ctx: ClientContext): void {
     InputHistory,
   )), 'dsh-prompt-history: composer input slot')
 
+  // 可选订阅宿主工作区列表（@deepseek-ai/dsh-api-workspace-controller 的公共
+  // workspaces 服务）：只用于把上下键历史按工作区 UUID 分组。旧宿主或未启用
+  // ui-workspace 时 inject 回调不激活，引擎保守退回当前会话私环，不影响其余功能。
+  ctx.inject(['workspaces'], (raw) => {
+    raw.effect(() => {
+      const service = (raw as unknown as { workspaces?: { list?: WorkspaceListLike } }).workspaces
+      return bindWorkspaces(service?.list)
+    }, 'dsh-prompt-history: workspace context')
+  })
+
   // 配置卡只在宿主真的提供这份命名空间时注册：宿主没有 settings 服务时，
   // 页面里就不会出现一个点开是空的配置区。
   ctx.inject(['configForms'], (raw) => {
@@ -147,4 +158,3 @@ export function apply(ctx: ClientContext): void {
 }
 
 export default { apply, inject }
-
