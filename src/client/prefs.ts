@@ -30,7 +30,7 @@ export interface PluginPrefs {
   relativeTime: boolean
   /** 历史列表过滤是否允许字符子序列模糊匹配。 */
   fuzzyMatch: boolean
-  /** 上下键历史是否跨会话保留。 */
+  /** 是否显式开启跨会话共享；默认关闭，每个会话各自持久化。 */
   globalHistory: boolean
   /** 以空格开头的提示词不记录入历史（对齐 Bash ignorespace）。 */
   ignoreLeadingSpace: boolean
@@ -51,6 +51,43 @@ export const DEFAULT_PREFS: PluginPrefs = {
 /** 历史条数上限的合法区间（对应 schema 的 min/max）。 */
 export const MAX_HISTORY_MIN = 10
 export const MAX_HISTORY_MAX = 1000
+
+/**
+ * maxHistoryItems 的唯一合法性口径：宿主 schema 只接受 10..1000 的整数。
+ *
+ * 字符串数字（"500"）、小数（12.9）与越界值一律判 invalid：宿主写入会
+ * 拒绝它们，插件若在别处「夹取」成合法值，诊断结论就会与真实可写性相反。
+ * 非法值统一回退 fallback（默认值），不做静默夹取。
+ *
+ * normalizePrefs、extractValidConfig 与 analyzeConfigHealth 都必须从这里
+ * 派生结论，否则同一字段会出现多套互相矛盾的判定。
+ */
+export function normalizeMaxHistoryItems(
+  value: unknown,
+  fallback: number = DEFAULT_PREFS.maxHistoryItems,
+): { value: number; valid: boolean } {
+  if (typeof value === 'number' && Number.isInteger(value)
+    && value >= MAX_HISTORY_MIN && value <= MAX_HISTORY_MAX) {
+    return { value, valid: true }
+  }
+  return { value: fallback, valid: false }
+}
+
+/**
+ * 历史条数上限的完整档位：预设档位之外，当前值不在档位里（手工配置或旧版
+ * 留下的 10-49、123 这类非整档值）时补上当前值。
+ *
+ * 设置卡的单选组按严格相等判定选中，缺了这一项就会「一个都不选中」，
+ * 用户既看不出现值，也点不回它。
+ *
+ * @param current - 当前生效值。
+ * @param presets - 界面上常驻的预设档位。
+ * @returns 按数值升序排列的档位；不修改传入数组。
+ */
+export function historyLimitChoices(current: number, presets: readonly number[]): number[] {
+  if (presets.includes(current)) return [...presets]
+  return [...presets, current].sort((a, b) => a - b)
+}
 
 /** 字段写入顺序固定，便于宿主合并与回读时逐字段比对。 */
 const FIELDS = [
@@ -78,12 +115,15 @@ function boolOf(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback
 }
 
-/** 非负整数并夹在合法区间；非数或越界回退默认。 */
+/**
+ * 历史条数上限：合法值采用，非法值回退 fallback。
+ *
+ * 口径统一由 normalizeMaxHistoryItems 提供：不再解析字符串数字、不再夹取。
+ * 宿主只接受 10..1000 的整数，插件替它「纠偏」只会让界面显示一个
+ * 宿主实际拒绝的值。
+ */
 function intOf(value: unknown, fallback: number): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
-  if (value < MAX_HISTORY_MIN) return MAX_HISTORY_MIN
-  if (value > MAX_HISTORY_MAX) return MAX_HISTORY_MAX
-  return Math.floor(value)
+  return normalizeMaxHistoryItems(value, fallback).value
 }
 
 /**
@@ -132,6 +172,17 @@ export function prefsOps(prefs: PluginPrefs): PrefOp[] {
   return FIELDS.map((field) => ({ op: 'set' as const, path: [field], value: prefs[field] }))
 }
 
+/**
+ * 全量 9 字段 set：预设档位在旧配置迁移尚未终结时必须整体落地。
+ *
+ * 迁移同样是 9 字段全量 set，且排在用户操作之前；预设若只发差量，
+ * 未被 diff 覆盖的字段最终等于迁移值而不是预设值（例如极简档本该保持
+ * historyEnabled=true、globalHistory=false，却继承了旧载荷里的相反值）。
+ */
+export function fullSetOps(prefs: PluginPrefs): PrefOp[] {
+  return prefsOps(prefs)
+}
+
 /** 两份偏好是否逐字段完全相同。 */
 export function prefsEqual(a: PluginPrefs, b: PluginPrefs): boolean {
   return FIELDS.every((field) => a[field] === b[field])
@@ -146,8 +197,25 @@ export function draftDiffOps(draft: PluginPrefs, current: PluginPrefs): PrefOp[]
 }
 
 /**
- * 决定是否执行一次性旧配置迁移。
+ * 为宿主 user 层里「真实存在」的标准字段生成 unset 操作。
+ *
+ * 宿主把「字段存在于 user 层」本身视为显式覆盖：值等于组合默认值仍然是覆盖
+ * （config-form-types 明确写了这一点），所以「恢复默认」不能只写差异字段的
+ * set——全默认值的显式覆盖会一条操作都不发，永远留在 user 层。按存在性发
+ * unset 才能把覆盖真正撤掉。
+ *
+ * 只处理 9 个标准字段：非 schema 键会被宿主以 not volatile 拒绝，不能出现在
+ * 这批操作里。
+ *
+ * @param user - 宿主快照的 user 层原始对象（已由宿主投影）。
+ * @returns 按固定字段顺序排列的 unset 操作；user 层不是对象时为空。
  */
+export function userOverrideUnsetOps(user: unknown): PrefOp[] {
+  if (!isRecord(user)) return []
+  return FIELDS.filter((field) => Object.hasOwn(user, field))
+    .map((field) => ({ op: 'unset' as const, path: [field] }))
+}
+
 /** 一条偏好字段名。 */
 export type PrefField = keyof PluginPrefs
 
@@ -213,9 +281,9 @@ export function analyzeConfigHealth(raw: unknown, userLayer?: unknown): ConfigHe
       if (field === 'copyMode') {
         if (val !== 'off' && val !== 'toolbar' && val !== 'auto') invalidKeys.push(field)
       } else if (field === 'maxHistoryItems') {
-        if (typeof val !== 'number' || !Number.isFinite(val) || val < MAX_HISTORY_MIN || val > MAX_HISTORY_MAX) {
-          invalidKeys.push(field)
-        }
+        // 与 normalizePrefs / extractValidConfig 共用唯一口径：
+        // 10..1000 的整数才合法，字符串数字与小数同样判坏。
+        if (!normalizeMaxHistoryItems(val).valid) invalidKeys.push(field)
       } else {
         if (typeof val !== 'boolean') invalidKeys.push(field)
       }
@@ -291,23 +359,16 @@ export function extractValidConfig(raw: unknown, fallback: PluginPrefs = DEFAULT
     return def
   }
 
-  // maxHistoryItems 提取（支持字符串数字和超界纠偏）
-  let maxHistoryItems: number
-  const rawMax = raw.maxHistoryItems
-  if (typeof rawMax === 'number' && Number.isFinite(rawMax)) {
-    const clamped = Math.floor(Math.min(MAX_HISTORY_MAX, Math.max(MAX_HISTORY_MIN, rawMax)))
-    if (clamped !== rawMax) repairs.push(`maxHistoryItems=${rawMax} 纠偏为合法区间 ${clamped}`)
-    maxHistoryItems = clamped
+  // maxHistoryItems 提取：与 normalizePrefs / analyzeConfigHealth 共用同一口径。
+  // 非法值（字符串数字、小数、越界）回退默认值，不再静默夹取成宿主可能接受的值。
+  const maxCheck = normalizeMaxHistoryItems(raw.maxHistoryItems, fallback.maxHistoryItems)
+  const maxHistoryItems = maxCheck.value
+  if (maxCheck.valid) {
     salvagedCount++
-  } else if (typeof rawMax === 'string' && /^\d+$/.test(rawMax.trim())) {
-    const parsed = parseInt(rawMax.trim(), 10)
-    const clamped = Math.min(MAX_HISTORY_MAX, Math.max(MAX_HISTORY_MIN, parsed))
-    repairs.push(`maxHistoryItems 字符串 "${rawMax}" 转换纠偏为 ${clamped}`)
-    maxHistoryItems = clamped
-    salvagedCount++
+  } else if (raw.maxHistoryItems === undefined) {
+    repairs.push(`maxHistoryItems 缺失，采用默认值 ${maxHistoryItems}`)
   } else {
-    maxHistoryItems = fallback.maxHistoryItems
-    repairs.push(`maxHistoryItems 无效或缺失，采用默认值 ${maxHistoryItems}`)
+    repairs.push(`maxHistoryItems 无效（宿主只接受 ${MAX_HISTORY_MIN}..${MAX_HISTORY_MAX} 的整数），采用默认值 ${maxHistoryItems}`)
   }
 
   const prefs: PluginPrefs = {
@@ -326,28 +387,16 @@ export function extractValidConfig(raw: unknown, fallback: PluginPrefs = DEFAULT
 }
 
 /**
- * 生成自愈重构操作流：
- * 1. 对 9 个标准字段生成全量 set（写全所有字段，满足宿主深比较与 patch 约束）；
- * 2. 对 userLayer 里所有存在的陈旧废弃脏键精准生成 unset（从底层文件彻底拔除阻断写入的陈旧键）。
+ * 生成自愈重构操作流：对 9 个标准字段生成全量 set
+ * （写全所有字段，满足宿主深比较与 patch 约束）。
+ *
+ * 不生成任何 unset：宿主投影给客户端的 user 层已经过 projectForm 过滤，
+ * 只含 schema 字段，未知脏键永远不会出现在这里；即便出现，宿主写入校验
+ * 也会以 not volatile 拒绝非 schema 键。对 9 字段以外的键发 unset 必然整批失败，
+ * 反而让这次自愈什么也写不进去。
  */
-export function generateHealingOps(rawUserLayer: unknown, extractedPrefs: PluginPrefs): PrefOp[] {
-  const ops: PrefOp[] = []
-
-  // 1. 如果宿主 user 层里有未知脏键，先生成 unset 彻底清理
-  if (isRecord(rawUserLayer)) {
-    for (const key of Object.keys(rawUserLayer)) {
-      if (!FIELDS.includes(key as PrefField)) {
-        ops.push({ op: 'unset', path: [key] })
-      }
-    }
-  }
-
-  // 2. 全量生成 9 个标准字段的写入操作
-  for (const field of FIELDS) {
-    ops.push({ op: 'set', path: [field], value: extractedPrefs[field] })
-  }
-
-  return ops
+export function generateHealingOps(extractedPrefs: PluginPrefs): PrefOp[] {
+  return FIELDS.map((field) => ({ op: 'set' as const, path: [field], value: extractedPrefs[field] }))
 }
 
 /**
@@ -412,13 +461,36 @@ export function subscribePrefs(fn: () => void): () => void {
 }
 
 /**
+ * 订阅偏好变化，并在订阅完成后立即用当前值回调一次。
+ *
+ * 消费方通常在渲染期构造引擎、在被动 effect 里订阅：首次发布若恰好落在
+ * 两者之间，普通 subscribePrefs 会永远错过它，整场会话沿用默认配置。
+ * 先订阅、再补一次当前值，窗口被彻底闭合；后到的发布仍由订阅接住。
+ */
+export function subscribePrefsNow(fn: () => void): () => void {
+  const unsubscribe = subscribePrefs(fn)
+  fn()
+  return unsubscribe
+}
+
+/**
  * 把偏好快照接到宿主表单上：读取初始值并订阅其后继快照。
+ *
+ * 只在快照真正携带配置（ready 且有 value）时发布。宿主快照会短暂回到
+ * loading / unavailable（重连、命名空间重建），此时若发布 DEFAULT_PREFS，
+ * 运行中的引擎会被改回默认配置，容量截断落盘、跨会话迁移之类的副作用都会
+ * 真实发生。非 ready 快照一律忽略，保留上一次已知值；首次绑定前
+ * currentPrefs 本来就是默认值，不需要再发布一次。
  */
 export function bindHostForm(form: ConfigForm<Record<string, unknown>>): () => void {
-  const derive = (snapshot: ConfigFormSnapshot<Record<string, unknown>>): PluginPrefs =>
+  const derive = (snapshot: ConfigFormSnapshot<Record<string, unknown>>): PluginPrefs | undefined =>
     snapshot.status === 'ready' && snapshot.value !== undefined
       ? normalizePrefs(snapshot.value)
-      : { ...DEFAULT_PREFS }
-  publish(derive(form.getSnapshot()))
-  return form.subscribe(() => publish(derive(form.getSnapshot())))
+      : undefined
+  const sync = (): void => {
+    const next = derive(form.getSnapshot())
+    if (next !== undefined) publish(next)
+  }
+  sync()
+  return form.subscribe(sync)
 }

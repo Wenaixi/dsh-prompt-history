@@ -1,5 +1,7 @@
 # 输入历史列表选择器：深度实现计划
 
+> 历史方案快照（2026-10-05），当前行为以 README/CLAUDE.md 为准。文中 `historyGesture` 字段、`prefs-model.ts` 文件名、「六个字段」计数与「不实现双击 Esc 清空」的结论均已过时，下方就地标注。
+
 日期：2026-10-05　仓库：dsh-prompt-history　状态：**已实现**（2026-10-05 完成全部六阶段，隔离 profile prompt-history-e2e-v3 验收通过；2026-10-06 设置界面迁移到官方 SettingsForm 体系后回归通过）
 
 ## 目标
@@ -68,7 +70,7 @@
 
 ### 打开
 
-- 触发：Ctrl+R；或双击 Esc（`historyGesture` 允许时）。
+- 触发：Ctrl+R；或双击 Esc（过时：`historyGesture` 字段已于 2.2.0 移除，现由 `doubleEsc` 开关控制）。
 - 前置条件（沿用现有早退链）：焦点在编辑器内、无 IME 组字、未进入 adjudicating/submitting、会话未 removed、`historyEnabled` 为真、无建议菜单打开。
 - 初始 query 为空；初始高亮 = 最新一条（列表第 1 项）。
 - **不改草稿**。
@@ -108,11 +110,11 @@
 | `src/client/InputHistory.tsx` | `SearchState` 改为列表态；新增双击 Esc 判定；Escape 优先级仲裁；卸载 cleanup |
 | `src/client/index.ts` | SETTINGS_CSS 追加 `.dsh-ph-history*` 样式 |
 | `src/client/locales.ts` | 新增面板与手势文案键（zh/en 键集合由 `Record<keyof typeof zh, string>` 强制对齐） |
-| `src/index.ts` | 新增 `historyGesture` 字段（`ctrlR` / `esc` / `both`），默认 `both`，`.volatile()` |
-| `cordis.patch.yml` | **必须同步写全六个字段的默认值**，否则 config-editor 判定被更高层覆盖并返回 `settings/rejected` |
-| `src/client/prefs-model.ts` | `PluginPrefs` 加 `historyGesture`；`DEFAULT_PREFS`、`FIELDS`、`normalizePrefs`、`parseLegacyPrefs` 同步 |
+| `src/index.ts` | 新增 `historyGesture` 字段（`ctrlR` / `esc` / `both`），默认 `both`，`.volatile()`（过时：该字段已移除，当前为九个字段） |
+| `cordis.patch.yml` | **必须同步写全九个字段的默认值**，否则 config-editor 判定被更高层覆盖并返回 `settings/rejected` |
+| `src/client/prefs.ts`（原 `prefs-model.ts`，已更名） | `PluginPrefs` 加 `historyGesture`（过时：字段已移除）；`DEFAULT_PREFS`、`FIELDS`、`normalizePrefs`、`parseLegacyPrefs` 同步 |
 | `src/client/SettingsCard.tsx` | 「输入历史」分组加一行三选（用 `ChoiceRow`，不用 SegmentedControl，因为每项要带说明） |
-| `test/prefs-model.test.ts` | 补 `historyGesture` 的规范化与迁移用例 |
+| `test/prefs.test.ts`（原 `prefs-model.test.ts`，已更名） | 补 `historyGesture` 的规范化与迁移用例（过时：字段已移除） |
 | `README.md` | 更新第 3 条（Ctrl+R 反向搜索）与第 84 行附近的手势说明 |
 
 ## 实施阶段
@@ -120,7 +122,7 @@
 ### 阶段 1：纯模型与测试
 
 - 新增 `history-model.ts`：`matchesOf`（最新优先、重复折叠为最新、空 query 返回全部）、`nextIndex`（环绕）、`isDoubleEscape`（边界 799/800/801）。
-- 新增 `test/history-model.test.ts`；同步补 `test/prefs-model.test.ts` 的 `historyGesture` 用例。
+- 新增 `test/history-model.test.ts`；同步补 `test/prefs.test.ts`（原 `prefs-model.test.ts`）的 `historyGesture` 用例（过时：字段已移除）。
 - 验证：`node --experimental-strip-types --test test/*.test.ts` 全绿（既有用例 + 新增用例）。
 
 ### 阶段 2：列表浮层
@@ -148,8 +150,8 @@
 
 ### 阶段 5：双击 Esc 与设置项
 
-- 六个字段同步落地：`prefs-model.ts` → `src/index.ts` schema → `cordis.patch.yml` 三处默认值必须一致。
-- keydown 加双击判定：`historyGesture !== 'ctrlR'` 时启用，且要求输入框为空、无浮层打开、非搜索中。
+- 九个字段同步落地（原文为六个）：`prefs.ts` → `src/index.ts` schema → `cordis.patch.yml` 三处默认值必须一致。
+- keydown 加双击判定：`historyGesture !== 'ctrlR'` 时启用（过时：字段已移除，现由 `doubleEsc` 控制），且要求输入框为空、无浮层打开、非搜索中。
 - SettingsCard 加三选：仅 Ctrl+R（`ctrlR`）/ 仅双击 Esc（`esc`）/ 两者都要（`both`，默认）。
 - 验证：改为 `ctrlR` 后双击 Esc 不响应；改回 `both` 后生效；每次都回读 `POST /api/settings/describe` 与 profile 的 `cordis.patch.yml` 确认落盘。
 
@@ -169,7 +171,7 @@
 | 面板打开时会话被删 | 强制关闭并清 highlight |
 | IME 组字中按 Esc | 完全交给输入法，不记时间戳不消费 |
 | `historyEnabled=false` | Ctrl+R 与双击 Esc 都不响应，键位交还宿主 |
-| `historyGesture=ctrlR` | 双击 Esc 完全不响应 |
+| `historyGesture=ctrlR`（过时：字段已移除） | 双击 Esc 完全不响应 |
 | localStorage 不可写 | 跨会话记忆静默失效，不影响本次会话历史 |
 
 ## 明确不做
@@ -178,7 +180,7 @@
 - 不把当前提问做成虚拟末项（那是 rewind 的语义，不是输入历史的语义）。
 - 不做虚拟滚动：条目数由会话窗口决定，先用 CSS 滚动兜住。
 - 不做跨项目/跨会话的历史（宿主没有这个数据源）。
-- 不实现「有文本时双击 Esc 清空并入历史」（Claude Code 有，我们没有清空草稿的需求）。
+- ~~不实现「有文本时双击 Esc 清空并入历史」~~（过时：现已实现，见 README 第 3 节；Claude Code 有，我们也有清空草稿的需求）。
 - 不改 ↑↓ 前缀搜索的现有语义。
 
 ## 风险与缓解

@@ -9,6 +9,8 @@ build/
 tsconfig.tsbuildinfo
 package-lock.json
 yarn.lock
+# 发布包清单门禁的临时输出（npm pack --dry-run --json > pack.json）
+pack.json
 
 # 本地项目记忆库与规划草稿
 CLAUDE.md
@@ -38,6 +40,7 @@ dsh-*.log
 
 # 本地 AI 工具与工作区状态
 .claude/
+.omc/
 .agents/
 .cursor/
 .windsurf/

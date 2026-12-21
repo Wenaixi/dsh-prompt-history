@@ -5,20 +5,39 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
         with:
           version: 12
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version: 24.22.3
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm typecheck
+      # test/ 不在主 tsconfig 的 include 里，--experimental-strip-types 只擦类型不检查；
+      # 这一道把测试也纳入真实类型检查。
+      - run: pnpm typecheck:test
       - run: node --experimental-strip-types --test test/*.test.ts
-
+      # files/exports 回归只有发布后才暴露，这里在每次 CI 上先把发布包清单钉住。
+      # --ignore-scripts：产物刚由上一步 build 生成，不要在这里再触发一次 prepare/build。
+      - name: Pack manifest gate（发布包关键文件）
+        run: |
+          npm pack --dry-run --json --ignore-scripts > pack.json
+          node scripts/verify-pack-manifest.mjs pack.json
+      - name: Badge gate（README 徽章与 engines.dsh 同源）
+        run: node scripts/update-badges.mjs --check
+      # 始终对照仓库内 rc.4 固定令牌快照（test/fixtures/ui-theme-rc4），不再因缺少宿主检出而静默跳过；
+      # 开发机需要在线宿主对照时可用 DSH_UI_THEME_DIR=... pnpm verify:tokens 可选执行。
+      - name: Theme token gate（固定 rc.4 令牌快照）
+        run: pnpm verify:tokens test/fixtures/ui-theme-rc4

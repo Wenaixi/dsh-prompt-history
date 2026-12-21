@@ -5,33 +5,91 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
   # 不加 id-token: write：pnpm 看到 OIDC 权限就会优先走 token exchange，
   # 而本包没配 Trusted Publisher 时那一步返回 404，且失败后不会再回落到
   # .npmrc 里的 NPM_TOKEN。用经典 token 发布就不需要 OIDC。
 
 jobs:
-  test-and-publish:
+  verify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
         with:
           version: 12
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version: 24.22.3
           cache: pnpm
-          registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: node --experimental-strip-types --test test/*.test.ts
+      # test/ 不在主 tsconfig 的 include 里，--experimental-strip-types 只擦类型不检查；
+      # 与 ci.yml 同源：这一道把测试也纳入真实类型检查，否则误打的 tag 能在测试类型错误时照常发布。
+      - run: pnpm typecheck:test
+      # build 必须在测试之前：client-manifest 门禁会校验 lib/client.js 比 src/client 新，
+      # 先测后建会让这条断言在干净检出上必然失败。
       - run: pnpm build
+      - run: node --experimental-strip-types --test test/*.test.ts
+      # 与 ci.yml 同源的发布包清单门禁：白名单被误改时 CI 全绿、发布包却缺文件。
+      - name: Pack manifest gate（发布包关键文件）
+        run: |
+          npm pack --dry-run --json --ignore-scripts > pack.json
+          node scripts/verify-pack-manifest.mjs pack.json
+      # 与 ci.yml 同源的徽章门禁：README 徽章必须与 engines.dsh 同源，漂移时不许发布。
+      - name: Badge gate（README 徽章与 engines.dsh 同源）
+        run: node scripts/update-badges.mjs --check
+      # 只有 tag 触发本工作流：tag 名必须等于 v + package.json 版本。
+      # 错配时会按 package.json 发 npm、却按 tag 建 GitHub Release，用户按 Release 安装会 404。
+      - name: Verify tag matches package.json version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::tag $GITHUB_REF_NAME != v$VERSION"
+            exit 1
+          fi
+      # 只读校验 job 生成发布包并上传 artifact；写权限 job 不重新 install/build/test，
+      # 也不执行任何不可信构建脚本，只下载已校验的 tgz 发布。
+      - name: Pack npm tarball
+        run: |
+          npm pack --ignore-scripts
+          mv wenaixi-dsh-prompt-history-*.tgz npm-package.tgz
+      - name: Upload npm tarball
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: npm-package
+          path: npm-package.tgz
+          retention-days: 1
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.22.3
+          registry-url: https://registry.npmjs.org
+      - name: Download npm tarball
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: npm-package
       # pnpm publish 不认 NODE_AUTH_TOKEN（那是 npm CLI 的约定），必须显式写进
       # .npmrc；否则它会去走 OIDC token exchange，而本包没配 Trusted Publisher
       # 时那一步返回 404（ERR_PNPM_AUTH_TOKEN_EXCHANGE）。
       - name: Publish to npm
         run: |
+          TARBALL="npm-package.tgz"
+          if [ ! -f "$TARBALL" ]; then
+            echo "::error::缺少下载的发布包 tgz" >&2
+            exit 1
+          fi
+          VERSION=$(node -e "const {execFileSync}=require('child_process');const out=execFileSync('tar',['-xOf',process.argv[1],'package/package.json'],{encoding:'utf8'});console.log(JSON.parse(out).version)" "$TARBALL")
           if [ -z "$NPM_TOKEN" ]; then
             echo "::error::缺少 NPM_TOKEN secret，无法发布" >&2
             exit 1
@@ -42,9 +100,26 @@ jobs:
           NPMRC="${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
           printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$NPMRC"
           printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$HOME/.npmrc"
-          npm publish --access public --registry=https://registry.npmjs.org/
+          # 幂等：重跑同一 tag（git tag -f 重打）时 npm 已存在该版本，再 publish 必然 E403。
+          # 也覆盖「npm 已发、Release 缺失」的半完成状态，让下面的 Release 步骤有机会补齐。
+          if npm view "@wenaixi/dsh-prompt-history@$VERSION" version --registry=https://registry.npmjs.org/ >/dev/null 2>&1; then
+            echo "@wenaixi/dsh-prompt-history@$VERSION 已在 npm 上，跳过发布"
+          else
+            npm publish "./$TARBALL" --access public --registry=https://registry.npmjs.org/
+          fi
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-      - run: gh release create ${{ github.ref_name }} --generate-notes
+      - name: Create GitHub Release
+        run: |
+          # tag 名来自外部输入，绝不能内联进脚本：git ref 允许 $、括号、反引号
+          # 与分号，Actions 表达式会在交给 shell 之前被文本替换，特制 tag 名
+          # 就能在本步骤（带 GH_TOKEN）里执行任意命令。
+          # 只用环境变量引用，让 shell 把它当纯数据。
+          TAG="$GITHUB_REF_NAME"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "GitHub Release $TAG 已存在，跳过创建"
+          else
+            gh release create "$TAG" --generate-notes
+          fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

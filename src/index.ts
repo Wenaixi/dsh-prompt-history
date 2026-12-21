@@ -30,7 +30,7 @@ export interface Config {
   relativeTime: boolean
   /** 历史列表过滤是否允许字符子序列模糊匹配。 */
   fuzzyMatch: boolean
-  /** 上下键历史是否跨会话保留。 */
+  /** 是否显式开启跨会话共享；默认关闭，仅当前会话可见。 */
   globalHistory: boolean
   /** 以空格开头的提示词不记录入历史（对齐 Bash ignorespace）。 */
   ignoreLeadingSpace: boolean
@@ -58,7 +58,14 @@ export const Config = z.object({
 export function apply(ctx: Context, _config: Config): void {
   // 自带配置页面的插件必须显式声明不自动生成页面，否则宿主会再造一份，
   // 配置入口出现两份。settings 服务是可选的：缺失时插件其余能力照常运行。
+  // effect 必须挂在注入作用域 sctx 上：settings 服务每次重载都会重跑本回调，
+  // 挂在外层 ctx 上会让 configure 注册层层叠加、旧服务实例被保留到插件卸载。
+  // 但 owner 必须是外层 ctx.fiber：宿主 describe() 用条目根 fiber 的
+  // `entry.fiber.ctx.fiber` 查 presentations，注入子 fiber 永远命中不到条目。
   ctx.inject(['settings'], (sctx) => {
-    ctx.effect(() => sctx.settings.configure({ auto: false }, ctx.fiber))
+    sctx.effect(
+      () => sctx.settings.configure({ auto: false }, ctx.fiber),
+      'dsh-prompt-history: settings presentation',
+    )
   })
 }

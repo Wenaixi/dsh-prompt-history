@@ -1,5 +1,5 @@
 /**
- * DSH 0.2.0-rc.2 输入框编辑器底层适配器。
+ * DSH 0.3.0-rc.4 输入框编辑器底层适配器。
  *
  * 现代 DSH 采用 Lexical contenteditable 宿主（`[data-composer-input]`），
  * 内部草稿修改通过 `inputActions.setDraft` 流转，选区与光标映射通过 DOM Selection 与 TreeWalker 计算；
@@ -7,16 +7,47 @@
  */
 
 export const COMPOSER_CARD = '[data-composer-card]'
-/** The rc.1 Lexical contenteditable host attribute. */
+/** The Lexical contenteditable host attribute (rc.4). */
 const EDITOR_HOST = '[data-composer-input]'
 
-/** The composer editor host (textarea on old DSH, contenteditable on new), if any. */
-export function editorHost(): HTMLTextAreaElement | HTMLElement | null {
-  const card = document.querySelector<HTMLElement>(COMPOSER_CARD)
-  if (card === null) return null
-  const textarea = card.querySelector<HTMLTextAreaElement>('textarea')
+/**
+ * 事件目标所属的 composer 卡片；不在任何输入框内时为 null。
+ *
+ * 多会话（主会话 + sidebar-chat）并存时页面里有多张卡片，document 级监听
+ * 必须先定位「这次事件发生在哪张卡片」，再和本实例自己的卡片比对。
+ */
+export function composerCardOf(target: EventTarget | null): Element | null {
+  if (!(target instanceof Element)) return null
+  return target.closest(COMPOSER_CARD)
+}
+
+/**
+ * 选区是否归属于给定的 composer 卡片。
+ *
+ * 划词工具栏是模块级单例：同一页面的每个 InputHistory 实例都会收到
+ * selectionchange，最后挂载的实例会覆盖 onQuote。只有选区所属卡片的实例
+ * 才允许安装引用回调，否则 A 会话的选区会被写进 B 会话的输入框。
+ *
+ * Range 的公共祖先可能是文本节点，先归到最近的元素再沿 DOM 向上找卡片。
+ */
+export function ownsRange(range: Range | null, card: Element | null): boolean {
+  if (range === null || card === null) return false
+  const node = range.commonAncestorContainer
+  const element = node instanceof Element ? node : node.parentElement
+  return composerCardOf(element) === card
+}
+
+/**
+ * The composer editor host (textarea on old DSH, contenteditable on new), if any.
+ * @param card - composer card to search; undefined = whole document, null = no card (returns null).
+ */
+export function editorHost(card?: Element | null): HTMLTextAreaElement | HTMLElement | null {
+  // undefined（不传）保持旧的全局查找；显式 null 表示没有归属卡片，直接返回 null。
+  const root = card === undefined ? document.querySelector<HTMLElement>(COMPOSER_CARD) : card
+  if (root === null) return null
+  const textarea = root.querySelector<HTMLTextAreaElement>('textarea')
   if (textarea !== null) return textarea
-  return card.querySelector<HTMLElement>(EDITOR_HOST)
+  return root.querySelector<HTMLElement>(EDITOR_HOST)
 }
 
 /** Is the event target the composer editor (the host or a node inside it)? */
@@ -28,8 +59,8 @@ export function isEditorTarget(target: EventTarget | null): boolean {
 }
 
 /** Whether the composer editor currently holds focus. */
-export function editorFocused(): boolean {
-  const host = editorHost()
+export function editorFocused(card?: Element | null): boolean {
+  const host = editorHost(card)
   if (host === null) return false
   const active = document.activeElement
   return active === host || (active !== null && host.contains(active))
@@ -47,7 +78,31 @@ export function editorText(host: HTMLTextAreaElement | HTMLElement): string {
  * are stripped by using the node's text; plain drafts map 1:1 to draft text.
  */
 function hostOffsetOf(host: HTMLElement, node: Node, offset: number): number {
-  if (node === host) return offset // collapsed at the host boundary
+  // host 自身作锚点时 offset 同样是子节点索引，不是文本偏移：必须和元素锚点
+  // 一样用 Range 换算。早先直接返回 offset，草稿含换行且锚点在编辑器根容器时，
+  // 末行判定会读到一个远小于真实文本位置的值，误判「不在末行」而吞掉 ↓。
+  if (node === host) {
+    try {
+      const range = document.createRange()
+      range.setStart(host, 0)
+      range.setEnd(host, Math.min(offset, host.childNodes.length))
+      return range.toString().length
+    } catch {
+      /* 容错降级至下面的文本遍历 */
+    }
+  } else if (node.nodeType === 1 /* Node.ELEMENT_NODE */) {
+    // 元素锚点（Lexical 的空段落或段落边界）：offset 是子节点索引，不是文本偏移。
+    // 直接走文本遍历会匹配不到该元素、一路累加到全文末尾，右键粘贴的落点就偏了。
+    // 用 Range 取「host 起点 → 该元素钳制后的子节点位置」之间的文档序文本长度。
+    try {
+      const range = document.createRange()
+      range.setStart(host, 0)
+      range.setEnd(node, Math.min(offset, node.childNodes.length))
+      return range.toString().length
+    } catch {
+      /* 容错降级至下面的文本遍历 */
+    }
+  }
   const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT)
   let acc = 0
   let current: Node | null = walker.nextNode()
@@ -243,13 +298,9 @@ export function isCaretOnFirstLine(host: HTMLTextAreaElement | HTMLElement, draf
     if (firstBreak === -1) return true
     return editorCaretOffset(host) <= firstBreak
   }
-  if (typeof draft === 'string' && draft.includes('\n')) {
-    const sel = editorSelectionOffsets(host)
-    if (sel !== null) {
-      const firstBreak = draft.indexOf('\n')
-      if (firstBreak !== -1 && sel.start > firstBreak) return false
-    }
-  }
+  // contenteditable 不走 draft 换行下标捷径：editorSelectionOffsets 量的是 DOM 文本偏移，
+  // 而 draft 是宿主的 clipboardText 投影（段落间有换行、chip 是 clipboardText 而非 DOM label），
+  // 两个坐标系不可比，拿它们比较会把多行历史回填后的光标误判成非首行。
   return isContentEditableCaretFirstLine(host)
 }
 
@@ -261,13 +312,7 @@ export function isCaretOnLastLine(host: HTMLTextAreaElement | HTMLElement, draft
     if (lastBreak === -1) return true
     return editorCaretOffset(host) > lastBreak
   }
-  if (typeof draft === 'string' && draft.includes('\n')) {
-    const sel = editorSelectionOffsets(host)
-    if (sel !== null) {
-      const lastBreak = draft.lastIndexOf('\n')
-      if (lastBreak !== -1 && sel.end < lastBreak) return false
-    }
-  }
+  // 同上：DOM 偏移与草稿投影偏移不可比，完全交给几何与 DOM 结构判定。
   return isContentEditableCaretLastLine(host)
 }
 
@@ -304,8 +349,9 @@ export function setEditorCaret(host: HTMLTextAreaElement | HTMLElement, offset: 
     return
   }
 
-  // Collapse the DOM selection inside the host after `offset` text characters.
-  const target = Math.max(0, Math.min(offset, (host.textContent ?? '').length))
+  // offset 是草稿投影坐标（段落间换行、尾随空段、chip 展开都计入），
+  // 不是 DOM 纯文本长度：不得用 textContent.length 钳制。
+  const target = Math.max(0, offset)
   const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT)
   let acc = 0
   let node: Node | null = walker.nextNode()
@@ -325,4 +371,22 @@ export function setEditorCaret(host: HTMLTextAreaElement | HTMLElement, offset: 
     acc += len
     node = walker.nextNode()
   }
+
+  // 遍历未命中：target 落在草稿投影尾部。落到最后一个块：
+  // 末块有文本 → 文本末尾；末块为空段（<p><br></p> 无文本节点）→ 块内偏移 0。
+  const lastBlock = host.lastElementChild
+  const tail: Node = lastBlock ?? host
+  const tailWalker = document.createTreeWalker(tail, NodeFilter.SHOW_TEXT)
+  let lastText: Node | null = null
+  for (let n = tailWalker.nextNode(); n !== null; n = tailWalker.nextNode()) lastText = n
+  try {
+    const range = document.createRange()
+    if (lastText !== null) range.setStart(lastText, (lastText.textContent ?? '').length)
+    else if (lastBlock !== null) range.setStart(lastBlock, 0)
+    else range.setStart(host, host.childNodes.length)
+    range.collapse(true)
+    const sel = document.getSelection()
+    sel?.removeAllRanges()
+    sel?.addRange(range)
+  } catch { /* structure edge: leave the caret alone */ }
 }

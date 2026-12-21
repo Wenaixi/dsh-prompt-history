@@ -4,9 +4,9 @@
     "rootDir": "src",
     "outDir": "lib/types",
     "declaration": true,
-    "declarationMap": true,
+    "declarationMap": false,
     "sourceMap": false,
-    "emitDeclarationOnly": false,
+    "emitDeclarationOnly": true,
     "types": []
   },
   "include": ["src"]

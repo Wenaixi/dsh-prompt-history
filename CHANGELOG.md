@@ -4,6 +4,161 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+## [2.8.10] - 2026-12-22
+
+### Added
+
+- **主题令牌门禁**：新增 `scripts/verify-theme-tokens.mjs` 与 `test/theme-tokens.test.ts`，
+  `package.json` 增加 `verify:tokens` 脚本，并把 rc.4 ui-theme 的全部 453 个
+  `--dsw-*` 定义固化为仓库内固定快照 `test/fixtures/ui-theme-rc4/`。CI 的 Theme
+  token gate 无条件对照该快照，不再因缺少宿主源码检出而静默跳过；`verify-theme-tokens.mjs`
+  导出递归收集 helper，离线测试与脚本同一口径。守的是「设计令牌改名或删除不会报错，
+  只会让样式静默退化」：`src/client/**/*.{ts,tsx}` 引用的每个 `--dsw-*` 都必须在
+  固定快照里真实定义，本轮已据此移除三个宿主不存在的旧令牌引用。
+- 新增 `./cordis.patch.yml` 子路径导出，供 profile 组合 patch 时直接引用。
+
+### Changed
+
+- **默认会话隔离加固（跨会话共享只能显式开启）**：设置卡预设不再写入
+  `globalHistory: true`，原「全功能 / Full」档更名为「增强 / Extended」，仅保留
+  「忽略前导空格」等体验项；三档预设都不再改变会话隔离。删除历史引擎的旧版全局历史
+  自动继承接口 `inheritLegacyGlobalIfEligible` 与输入框挂载调用：默认模式下只读写当前
+  会话键，不读取、不复制、不删除旧版 `dsh-prompt-history.global`；旧全局记录原样留在
+  原键，只有用户手动打开「跨会话记忆」后才合并读取。设置卡开关说明、双语 README
+  第 8 节与 `docs/compatibility.md` 同步写明默认隔离、旧键保留与并发上限。
+- **对齐 DSH 0.3.0-rc.4 宿主基线**：`devDependencies` 的 `@deepseek-ai/dsh-*` 统一为
+  `0.3.0-rc.4`，`@deepseek-ai/cordis` 为 `4.2.1`，`@deepseek-ai/schemastery` 为
+  `~3.20.1`。`engines.dsh` 区间 `>=0.3.0-0 <=0.3.99` 不变。
+- **`engines.node` 对齐宿主 rc.4**：`>=20` → `^24.22.3 || >=26.13.1`（README Node 徽章同源）。
+  旧声明放行的 Node 20/22/25 不在宿主 rc.4 的支持区间内，本仓依赖的
+  `--experimental-strip-types` 等工具链在旧运行时上无法保证可用。
+- **`schemastery` 改为 peer 依赖**：`peerDependencies` 新增
+  `@deepseek-ai/schemastery: ^3.20.0`（与 dsh-ctxlift/dsh-ponytail/dsh-superpower 的
+  同族声明一致），`devDependencies` 保持 `~3.20.1`。此前只在 devDependencies 声明，
+  tsdown 把 schemastery 整份实现内联进 `lib/index.js`，运行期插件与宿主各有一份实例；
+  外部化后产物改为 `import ... from "@deepseek-ai/schemastery"`，复用宿主实例，
+  包体积同步变小。U3 门禁新增该 peer 断言。
+- **build 前置清理 `lib/types`**：`build` 脚本先 `rmSync('lib/types')` 再跑 `tsc`，
+  防止已删除的源码文件在声明目录里留下孤儿 `.d.ts` 与 `.d.ts.map`。
+- **构建只发声明**：`tsconfig.build.json` 改为 `emitDeclarationOnly: true`，不再在
+  `lib/types` 下产出 `.js` 中间产物（发布白名单本来只收 `.d.ts`）；`client-manifest`
+  门禁新增「lib/types 下不得有 .js」断言，防止白名单与真实产物再次分叉。
+- **发布包纳入 CONTRIBUTING.md**：`files` 白名单新增 `CONTRIBUTING.md`。
+- **构建指纹对齐真实输入**：客户端指纹改为纳入 tsdown 实际读取的根 `tsconfig.json`，
+  不再纳入只影响声明生成的 `tsconfig.build.json`；新增 Host 指纹 `hostSrcHash` 并写入
+  `lib/index.js` 的 `src-hash` banner，由 manifest 测试重算比对（mtime 仅作辅助）。
+- **Pack manifest gate 抽为共享脚本**：新增 `scripts/verify-pack-manifest.mjs`（零第三方
+  依赖），同时校验缺项、禁止入包类别（test/scripts/docs/.github/.claude/.superpowers/
+  node_modules、CLAUDE.md、pack.json、.env*、.map、.tgz）、files 白名单未声明的额外
+  文件与未知通配导出前缀；`src/*` 通配按仓库真实源码展开。`ci.yml` 与 `release.yml`
+  都改为 `npm pack --dry-run --json --ignore-scripts` 后调用该脚本。
+- **工作流注入门禁改用真实 YAML 解析**：显式声明测试期 devDependency `yaml@2.9.1`
+  （离线从已有传递依赖显式化，不进发布包），`runScripts` 改为解析 `jobs.*.steps[].run`，
+  覆盖带引号 `run` 键与 flow mapping，并按文件断言至少收集到一段脚本防门禁空转。
+- **工作流权限最小化与凭据隔离**：`ci.yml` 顶层声明 `contents: read` 且 checkout 关闭
+  `persist-credentials`；`release.yml` 顶层只读并拆为只读 `verify` job（checkout 关闭
+  凭据、构建/类型检查/测试/打包并上传 `npm-package.tgz` artifact）与独立 `publish`
+  job（仅此 job 持 `contents: write`，不重新 install/build/test，只下载已校验的 tgz
+  发布并创建 Release）；`NPM_TOKEN` 与 `GH_TOKEN` 仍各限单个发布步骤注入。
+
+### Docs
+
+- **划词工具栏的生效范围写清楚**：工具栏模式只对输入框卡片内的选区弹出「复制 / 引用」，
+  页面其余位置（会话消息正文、代码块等）的选区不弹工具栏、也不复制，只有 Auto 模式
+  才复制页面任意选区。此前双语 README 承诺「页面任意选区」，与 `InputHistory.tsx`
+  的归属判定不符；本次只对齐文档（代码不变，跨实例的页面级引用入口另立产品决策）。
+- **文档与实现对齐**：README 不再宣称跨标签页实时同步（实际写入前会与盘上已有记录
+  合并，但读-改-写不是原子锁，极端并发仍可能丢更新），相对时间示例改为本地化文案
+  「5分钟前 / 5 min ago」；`docs/history-picker-plan.md` 标明为历史方案快照并就地
+  标注过时字段与结论；双语 README 的核心特性编号重排为连续的 1..8。
+- **门禁与隐私说明同步**：双语 README 与 `CONTRIBUTING.md` 的发布包清单门禁改为
+  `npm pack --dry-run --json --ignore-scripts` + `verify-pack-manifest.mjs`，主题令牌
+  门禁改为无条件对照仓库内 rc.4 快照；§8 与配置表补充「忽略前导空格」的持久回声护栏
+  只保存非加密等值指纹（不抗字典攻击）与事件身份、不保存被忽略正文；`docs/compatibility.md` 补充
+  `controller.track` 补丁前自有描述符还原，并随最终构建同步 gzip 权威区间与 README
+  约数；`CLAUDE.md` 同步客户端拓扑、门禁序列与发布白名单。
+
+### Fixed
+
+- **多会话并存时「引用」写入错误会话的输入框**：划词工具栏是模块级单例，每个
+  InputHistory 实例都监听 selectionchange，最后挂载实例的 onQuote 会覆盖前者。
+  现在 `useSelectionCopyToolbar` 接收 `getOwnCard`，弹工具栏前用新增的
+  `ownsRange()` 判定选区是否属于本实例卡片，点击「引用」时再判定一次（防 150ms
+  防抖期间选区移走），不匹配就隐藏且不插入。
+- **Release 工作流的 tag 名命令注入**：`Create GitHub Release` 步骤不再把
+  `github.ref_name` 内联进 `run` 脚本（git ref 允许 `$`、括号、反引号与分号，
+  双引号挡不住 `$(...)`），改用 `$GITHUB_REF_NAME` 环境变量；新增
+  `test/workflow-injection.test.ts` 扫描全部工作流的 `run` 正文，禁止内联
+  Actions 表达式。
+- **「恢复默认」绕过一次性旧配置迁移**：`SettingsCardController.write` 现在返回宿主的
+  真实回执（被拒、异常与卸载后的迟到回执都是 `false`），`resetAll` 只在写入被接受后
+  才置迁移标记并删除旧 localStorage 载荷。否则 user 层被清空而旧载荷仍在，下一次
+  任意操作会把整批旧配置迁移写回，刚恢复的默认值又被覆盖。
+- **瞬时反馈 pill 没有 live region**：`flashCopied` 生成的提示（复制、引用、拒绝粘贴、
+  「再按一次 Esc」）现在带 `role="status"` / `aria-live="polite"`，错误类
+  （`pill.copyFailed`、`pill.pasteDenied`）带 `role="alert"` / `aria-live="assertive"`，
+  800ms 即逝的唯一反馈也能被读屏用户听到。
+- **历史浮层使用文档全局 id 与视口居中定位**：list/row 的 id 与 `aria-controls` /
+  `aria-activedescendant` 改为按控制器实例加前缀，同一页面多个会话同时打开浮层时
+  ARIA 不再指向别的实例；水平位置改为与实例 anchor 中心对齐并夹在视口内。
+- **右键粘贴忽略宿主拒绝插入的回执**：`insertText` 返回 `false`（草稿在异步读剪贴板
+  期间被改动等）时给出失败提示，空剪贴板提示「没有可粘贴的内容」，不再完全静默。
+  粘贴的判定下沉到 `src/client/paste.ts`，以便在无 JSX 的纯 Node 测试里真实驱动。
+- **全局历史跨会话同文静默丢失**：`HistoryRecord` 新增持久化的来源会话标识
+  `sourceSessionId`（仅全局记录写入，`DEFAULT_STORAGE.load` 校验保留）。全局模式下
+  相邻同文折叠、`supplementMessages` 的幂等短路/seq 匹配/文本对齐、`sortAndClamp` 的
+  同刻与 5 秒对齐、`mergeGlobalRecords` 的盘面合并、开→关迁移全部改为「仅同来源才按
+  事件合并」；不同来源或来源未知的记录绝不按裸 seq/时间邻近合并。跨会话同文、同 seq、
+  同毫秒都不再吞并或丢盘。
+- **`ignoreLeadingSpace` 回声抑制跨刷新失效**：隐私护栏持久化到独立键
+  `dsh-prompt-history.echo-guard`（不占 session 前缀、不进历史数组），只保存待匹配
+  指纹 `{sessionId, digest, submittedAt}` 与已确认忽略的 `会话:seq` 身份，摘要为同步
+  双路 FNV-1a 加长度、绝不含被忽略正文。待匹配指纹绑定来源会话与宿主消息时间
+  （±10 秒；`msg.time<=0` 才退回本地墙钟窗口），去掉 16 条指纹 / 200 条身份的固定
+  FIFO 淘汰；刷新、新实例、已挂载第二实例与多标签页仍能抑制，TTL 过期后同文新 seq
+  正常入库；`ignoreLeadingSpace` 任一方向翻转清空未消费 pending、保留已确认 suppressed；
+  `cleanupSession`（内部防御接口，当前产品路径不调用）清理该会话的护栏条目。
+- **折叠重复提交后 >5 秒的旧回声复活**：单会话中双方都是正式回声、序号不同且消息
+  时间不晚于已有条目时，视为已消费旧事件的回放直接忽略（不更新 seq/time、不写盘），
+  不受 5 秒窗口限制；全局模式不启用该规则，乐观条目方向规则保持不变。
+- **`cleanupSession` 解绑闸门（内部防御接口，当前产品路径不调用）**：提供接口但未接线，
+  清理当前会话后 `supplementMessages` 返回 `false`，`ingestMessages`（返回类型为 `void`）
+  不写入内存或盘面，`recordPrompt` 与双击 Esc 草稿不再写入，`persistCurrent` 如实报告未落盘；
+  清理非当前会话不受影响，重新 `switchSession` 绑定同会话即恢复。宿主快照的 `removed` 是
+  可翻回 false 的瞬时状态、不是永久删除信号（InputHistory 明确禁止据此清理），等宿主给出
+  永久删除信号后再接。
+- **自愈绕过一次性旧配置迁移**：`SettingsCardController` 抽取共享出口
+  `settleMigration()`，`enqueue` 与 `healAndRegenerate` 都先结算迁移；自愈在迁移后
+  重读宿主快照生成 heal ops，成功后置 `migrated=true` 并删除旧键。`migrationOps`
+  判定无需迁移时也清理旧键，避免 user 层变空后远古偏好被整批迁回。
+- **设置卡写入在飞时持焦控件失焦**：`SettingsCard` 区分 `controlsDisabled`（仅只读/
+  自愈）与 `actionDisabled`（含 pending），配置开关、单选与预设不再因 pending 被原生
+  `disabled`；仅自愈与恢复默认按钮与写入在飞互斥。预设档位改用已有 `ChoiceRow` 单选组
+  渲染三个真实预设，移除 `custom` 伪 tab 与悬空的 `dsh-ph-preset-*-panel` ARIA 引用。
+- **编辑器回填尾随空段与归属卡片歧义**：`setEditorCaret` 不再用 DOM `textContent`
+  长度钳制草稿投影偏移，遍历未命中时统一落到末块（末块有文本取文本末尾，空段取块内
+  偏移 0），取消搜索回填带尾随换行的草稿时光标落入尾随空段；`editorHost(null)` 返回
+  `null` 不再回落全局第一张卡片（`editorFocused(null)` 为 `false`）。
+- **历史浮层不跟随窗口缩放/滚动且配置翻转后残留孤儿面板**：浮层打开时注册 window
+  resize 与 document 捕获 scroll，用 rAF 合并后调用统一布局出口重算 top/left 与宽屏
+  预览显隐；关闭时解绑并取消待执行帧。偏好订阅更新引擎后调用
+  `overlay.syncWithMode(engine.getMode())`，`historyEnabled` 翻转清空 picker 时收起
+  残留浮层，正常搜索态不受影响。
+- **输入触发补丁热重载残留自有 `track`**：`input-triggers.ts` 安装时记录 `track`
+  补丁前的函数值与自有描述符，还原时有自有描述符则 `defineProperty` 原样恢复、原本
+  无自有则 `delete`，不再把包装函数写回成自有属性逐轮累积。
+- **读剪贴板被拒提示未用 assertive**：右键粘贴回退到 `clipboard.readText()` 被拒时
+  `pill.pasteDenied` 改传 `urgent=true`，以 `role="alert"` / `aria-live="assertive"`
+  播报，普通提示保持 polite。
+- **构建后处理在特殊检出路径下 ENOENT**：`scripts/fix-dts-ext.mjs` 改用标准库
+  `fileURLToPath` 解析 `lib/types`，检出路径含空格、中文或 `#` 时仍能改写 `.d.ts`
+  相对说明符。
+- **补记已修复项留痕**：关闭跨会话记忆时先合并盘面与内存再迁移，写失败保留全局键、
+  成功才清空（测试 52/34/35）；真实宿主 `manual-compaction` 视图节点无 `data.time`
+  时回退读取 `data.command.time`，`/compact` 历史不再被当成当前时间挤掉最旧记录。
+
 ## [2.8.9] - 2026-12-15
 
 ### Changed
@@ -21,12 +176,12 @@
   `<=X.Y.99` 哨兵上界归约成 `X.Y.x`（承诺整条 0.3 线，而非更个具体补丁号）；其余归约
   对照（精确闭区间原样、`<0.3.0-0` → `0.2.x`、`<0.3.0` → `0.3.x`、无上限写 `下界+`）
   保留。U5 门禁同步更新，并保留旧精确上界 `<=0.3.0-rc.3` 原样显示的对照断言。
-- **开发依赖对齐未完成（如实记录）**：`devDependencies` 的 `@deepseek-ai/dsh-*`
-  仍为 `0.3.0-rc.1`。本轮尝试用 npm 刷到 `0.3.0-rc.2` 时 arborist 在去重阶段崩溃
+- **开发依赖对齐未完成（2.8.9 发布时的状态，后续已在 [Unreleased] 段对齐）**：
+  `devDependencies` 的 `@deepseek-ai/dsh-*` 当时仍为 `0.3.0-rc.1`。本轮尝试用 npm
+  刷到 `0.3.0-rc.2` 时 arborist 在去重阶段崩溃
   （`Cannot read properties of null (reading 'matches')`，与上轮同一故障），
   已 `git checkout` 还原 `package.json` 与 `pnpm-lock.yaml`，未留半截改动。
-  本机无 pnpm/corepack 可用，故未强行刷版；U2 门禁保持 rc.1 真值。装上 pnpm 后
-  再单独刷 devDeps 并把 U2 翻到 rc.2。
+  本机无 pnpm/corepack 可用，故当时未强行刷版；U2 门禁保持 rc.1 真值。
 
 ### Added
 
@@ -101,6 +256,10 @@
 - **README 徽章改按开区间上限显示 `<0.3.0`**：`scripts/update-badges.mjs` 原先无法区分
   `<0.3.0-0` 与 `<0.3.0`，两者都归约成 `0.2.x`，会让读者以为 0.3.0 预发布不被支持。
   同时把 `<` 做 URL 编码（`%3C`），徽章在 shields.io 上才可渲染。
+- **文档去精确测试计数**：`CLAUDE.md` 门禁序列、`CONTRIBUTING.md` 门禁 2、`docs/compatibility.md`
+  的升级核验清单、`docs/history-picker-plan.md` 的阶段验证，都把「N 项」改成定性表述。
+  计数每加一条用例就漂移，写进当前基线必然变成过时的假信息。带版本号的历史条目
+  （v2.6.2 / v2.7.0 等发布快照里的计数）保留，那是史书。
 
 ### Added
 
@@ -108,13 +267,6 @@
   U1 用宿主同款 `includePrerelease` 判定引擎区间（含两个反例守卫），U2 校验 dsh 家族同代，
   U3 校验 cordis peer 与 devDep 同代，U4 校验 client 值导入全在 `inject` 内声明，
   U5 校验徽章推导规则与两个 README 的实际内容。已做可失败检验：改回旧值 U1/U2/U3 立即变红。
-
-### Changed
-
-- **文档去精确测试计数**：`CLAUDE.md` 门禁序列、`CONTRIBUTING.md` 门禁 2、`docs/compatibility.md`
-  的升级核验清单、`docs/history-picker-plan.md` 的阶段验证，都把「N 项」改成定性表述。
-  计数每加一条用例就漂移，写进当前基线必然变成过时的假信息。带版本号的历史条目
-  （v2.6.2 / v2.7.0 等发布快照里的计数）保留，那是史书。
 
 ### Docs
 
@@ -432,10 +584,18 @@
 - 修复 2.0.1 客户端从未加载成功：tsdown 产物注册 id 仍是旧名 `dsh-prompt-history`，与改名后的包名 `@wenaixi/dsh-prompt-history` 不一致，client-modules 报 `loaded without registering` 导致整条 client bundle 无法激活；产物 id 与配置插槽 key 一并修正为包名。
 - `cordis.patch.yml` 与 schema 默认值逐字段对齐，消除 config-editor 深比较判定差异。
 
-[Unreleased]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.9...HEAD
+[Unreleased]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.10...HEAD
+[2.8.10]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.9...v2.8.10
 [2.8.9]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.8...v2.8.9
 [2.8.8]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.7...v2.8.8
-[2.8.7]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.7.1...v2.8.7
+[2.8.7]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.6...v2.8.7
+[2.8.6]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.5...v2.8.6
+[2.8.5]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.4...v2.8.5
+[2.8.4]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.3...v2.8.4
+[2.8.3]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.2...v2.8.3
+[2.8.2]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.1...v2.8.2
+[2.8.1]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.0...v2.8.1
+[2.8.0]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.7.1...v2.8.0
 [2.7.1]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.7.0...v2.7.1
 [2.7.0]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.6.2...v2.7.0
 [2.6.2]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.6.1...v2.6.2

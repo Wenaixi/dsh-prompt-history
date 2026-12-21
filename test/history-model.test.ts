@@ -4,6 +4,7 @@ import {
   DOUBLE_ESCAPE_MS, atStep, clampIndex, downStep, fuzzyMatchesOf, isDoubleEscape,
   isSubsequence, matchesOf, relativeAgeOf, relativeAgeText, upStep,
 } from '../src/client/history-model.ts'
+import { en } from '../src/client/locales.ts'
 
 test('an empty query returns every distinct entry, newest first', () => {
   assert.deepEqual(matchesOf(['a', 'b', 'a', 'c'], ''), [3, 2, 1])
@@ -116,4 +117,14 @@ test('falls back to the compact terminal suffix when the key is missing', () => 
   assert.equal(relativeAgeText(now - 5 * 60_000, now, passthrough), '5m')
   assert.equal(relativeAgeText(now - 3 * 3_600_000, now, passthrough), '3h')
   assert.equal(relativeAgeText(now - 2 * 86_400_000, now, passthrough), '2d')
+})
+
+test('英文真实词典的相对时间带分隔符：5 min ago 而不是 5min ago', () => {
+  // 旧词典的 'min ago' 没有前导空格，拼接后是 '5min ago'，与 README 的承诺不符。
+  // 之前的单测只用 zh 词典，所以英文这条路径完全没被覆盖。
+  const now = 1_000_000_000_000
+  assert.equal(relativeAgeText(now - 5 * 60_000, now, (key) => en[key]), '5 min ago')
+  assert.equal(relativeAgeText(now - 3 * 3_600_000, now, (key) => en[key]), '3 hr ago')
+  assert.equal(relativeAgeText(now - 2 * 86_400_000, now, (key) => en[key]), '2 d ago')
+  assert.equal(relativeAgeText(now - 30_000, now, (key) => en[key]), 'just now')
 })
