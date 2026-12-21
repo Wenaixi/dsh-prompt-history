@@ -115,3 +115,20 @@ test('工作流全部 action 钉在完整提交 SHA 上，禁止可移动的 @vN
   }
   assert.ok(total > 0, '扫描必须真的读到 uses，否则门禁是空转')
 })
+
+test('Release 发布 job 调用 gh release 时显式指定仓库：该 job 不检出仓库，没有 .git 可推断', () => {
+  const release = load('release.yml')
+  const steps = release.jobs?.publish?.steps ?? []
+  const commands = steps
+    .flatMap((step) => (step.run ?? '').split('\n'))
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('#') && /\bgh release (view|create)\b/.test(line))
+  assert.ok(commands.length >= 2, 'publish job 必须包含 gh release view 与 create')
+  for (const command of commands) {
+    assert.match(
+      command,
+      /--repo "\$GITHUB_REPOSITORY"/,
+      '无检出的 publish job 中 gh release 必须带 --repo "$GITHUB_REPOSITORY"，否则创建 Release 会报 not a git repository',
+    )
+  }
+})

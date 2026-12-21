@@ -116,10 +116,13 @@ jobs:
           # 就能在本步骤（带 GH_TOKEN）里执行任意命令。
           # 只用环境变量引用，让 shell 把它当纯数据。
           TAG="$GITHUB_REF_NAME"
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          # publish job 不检出仓库（没有 .git），gh 必须显式带 --repo，
+          # 否则 gh release create 会在最后一步报 not a git repository，
+          # 出现 npm 已发布但 GitHub Release 没挂牌的半完成状态。
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "GitHub Release $TAG 已存在，跳过创建"
           else
-            gh release create "$TAG" --generate-notes
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --generate-notes
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
