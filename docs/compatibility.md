@@ -75,7 +75,7 @@ service.sessionOf = (scope) => {
 3. **手动验收三条 DOM 路径**（Node 侧测试覆盖不到）：
    - 草稿里插一个文件引用 chip → 按 Enter → 历史里那条**不应**带 `/reference` 前缀
    - 输入 `/plan /ds` → 确认行内技能补全能弹出
-   - 双击 Esc 打开历史面板 → 上下键回填、右键粘贴
+   - 双击 Esc 打开历史面板 → 上下键回填
 4. 设置卡片各配置项改动后，刷新页面确认值还在
 
 ## 五、真实 Context 测试能测什么、测不到什么
@@ -92,7 +92,7 @@ service.sessionOf = (scope) => {
 ## 六、历史存储的安全边界
 
 历史记录以**明文**写在 `localStorage` 的会话日志键 `dsh-prompt-history.session:<id>`
-中，它是唯一真源；`maxHistoryItems` 上限 1000 条，但**单条无长度上限**。粘贴进来的
+中，它是唯一真源；`maxHistoryItems` 上限 1000 条，但**单条无长度上限**。草稿里的
 长文本（可能含密钥、内部文档）会原样留存。旧版 `dsh-prompt-history.global` 仅作
 只读兼容归档：默认工作区/会话范围完全不读它；只有显式选择 `historyScope: 'global'`
 时才读入视图，并把带来源会话的旧记录幂等补回各自会话日志，来源未知的记录不猜归属。
@@ -119,19 +119,22 @@ service.sessionOf = (scope) => {
 ## 七、客户端产物体积声明
 
 `lib/client.js` 的 gzip 体积（`zlib.gzipSync(data, { level: 9 })`）**权威区间：约 45-50 KB**。
-README 对外宣称约 47 KB（±5% 容差内），CLAUDE.md 只作镜像记录。
+README 对外宣称约 46 KB（±5% 容差内），CLAUDE.md 只作镜像记录。
 
 区间会随每次构建漂移：声明必须覆盖实测值，`test/docs-consistency.test.ts` 的 D6
 直接量产物并对照本节。本文件是被 git 跟踪的，所以这条检查在 CI 里同样生效；
 写进本地记忆库 CLAUDE.md 的区间则永远进不了 CI。
 
-## 八、2.11.0 移除功能与旧配置兼容
+## 八、2.11.0 / 2.12.0 移除功能与旧配置兼容
 
 - 2.11.0 删除设置卡的「常用配置一键套用」预设（极简 / 标准 / 增强）与「选中文本后」
-  的弹出工具栏、选中即复制和引用插入（`copyMode` 的 `toolbar` / `auto`），剪贴板分组
-  只保留右键直接粘贴。
-- `copyMode` 已从 Host Schema、`cordis.patch.yml`、客户端 `PluginPrefs` 与设置卡移除；
-  旧 profile 的 `cordis.patch.yml` 或旧 localStorage 中若仍带 `copyMode` / `copyOnSelect`，
-  加载与写入时会被忽略，不会报 `settings/rejected`，也不影响其它字段。一次性旧配置迁移
-  只写当前 9 个字段；这里是兼容忽略而非主动迁移删除旧键。
-- 历史回溯、三态 `historyScope`、Ctrl+R、双击 Esc 与右键直接粘贴保持不变。
+  的弹出工具栏、选中即复制和引用插入（`copyMode` 的 `toolbar` / `auto`）；2.12.0 进一步
+  删除右键直接粘贴与整个「剪贴板」分组。设置卡只保留历史回溯、历史搜索相关设置与
+  「高级设置」折叠区。选中文字与右键点击不再触发插件动作，浏览器原生右键菜单与
+  Ctrl+C / Ctrl+V 照常可用。
+- `copyMode` 与 `rightClickPaste` 已从 Host Schema、`cordis.patch.yml`、客户端
+  `PluginPrefs` 与设置卡移除；旧 profile 的 `cordis.patch.yml` 或旧 localStorage 中若仍带
+  `copyMode` / `copyOnSelect` / `rightClickPaste`，加载与写入时会被忽略，不会报
+  `settings/rejected`，也不影响其它字段。一次性旧配置迁移只写当前 8 个字段；这里是
+  兼容忽略而非主动迁移删除旧键。
+- 历史回溯、三态 `historyScope`、Ctrl+R 与双击 Esc 保持不变。

@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [2.12.0] - 2026-12-26
+
+### Removed
+
+- **右键直接粘贴**：删除设置项 `rightClickPaste` 与设置卡「剪贴板」分组；删除 `InputHistory.tsx` 中的
+  `useRightClickPaste` 右键监听、`src/client/paste.ts` 增量插入模块、相关词典键
+  （`settings.group.clipboard*`、`settings.row.paste*`、`pill.*`）、`test/paste.test.ts` 与对应文档守卫。
+  右键恢复浏览器原生菜单，Ctrl+C / Ctrl+V 等宿主原生行为不受影响。`rightClickPaste` 从 Host Schema、
+  默认配置与偏好模型移除；旧 profile 或旧 localStorage 中残留的 `rightClickPaste` 会被忽略，不阻断加载、
+  其余字段写入与一次性旧配置迁移。
+- **剪贴板反馈模块收缩**：`feedback.ts` 只保留历史交互使用的 `flashHint(text)` 提示 pill 与
+  `disposeFeedback()` 清理；移除复制/粘贴相关的 `urgent` 分级、位置参数与全部 `pill.*` 文案键。
+
+### Changed
+
+- 设置卡仅保留历史回溯、历史搜索两个分组与「高级设置」折叠区；默认与自愈配置从 9 字段减为 8 字段；
+  插件元信息、GitHub 仓库描述、双语 README、兼容性文档与测试同步。
+
 ## [2.11.0] - 2026-12-26
 
 ### Removed
@@ -661,7 +679,8 @@
 - 修复 2.0.1 客户端从未加载成功：tsdown 产物注册 id 仍是旧名 `dsh-prompt-history`，与改名后的包名 `@wenaixi/dsh-prompt-history` 不一致，client-modules 报 `loaded without registering` 导致整条 client bundle 无法激活；产物 id 与配置插槽 key 一并修正为包名。
 - `cordis.patch.yml` 与 schema 默认值逐字段对齐，消除 config-editor 深比较判定差异。
 
-[Unreleased]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.11.0...HEAD
+[Unreleased]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.12.0...HEAD
+[2.12.0]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.11.0...v2.12.0
 [2.11.0]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.10.0...v2.11.0
 [2.10.0]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.9.0...v2.10.0
 [2.9.0]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.10...v2.9.0

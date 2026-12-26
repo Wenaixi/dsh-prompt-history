@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "终端式输入与提示词历史",
-    "description": "Claude Code 风格上下键历史回溯、双击 Esc 历史搜索与鼠标右键直接粘贴。零第三方依赖，开箱即用。"
+    "description": "Claude Code 风格上下键历史回溯、双击 Esc 历史搜索与行内斜杠补全。零第三方依赖，开箱即用。"
   }
 }

@@ -10,10 +10,10 @@
 
 <p align="center">
   <img src="./assets/icon.png" alt="@wenaixi/dsh-prompt-history" width="128" height="128"><br/>
-  <em>Terminal-style input for the DeepSeek Harness Web GUI composer: Claude Code-style prompt history, right-click paste, and inline slash completion.</em>
+  <em>Terminal-style input for the DeepSeek Harness Web GUI composer: Claude Code-style prompt history, double-Esc search, and inline slash completion.</em>
 </p>
 
-DeepSeek Harness (DSH) Web GUI input composer enhancement plugin. Accurately recreates Claude Code's arrow-key prompt history recall and double-Escape workflows, provides right-click Linux-style direct paste, and unblocks inline slash completion under claimed command states. Pure client-side UI behavior with zero third-party dependencies, issuing zero model requests.
+DeepSeek Harness (DSH) Web GUI input composer enhancement plugin. Accurately recreates Claude Code's arrow-key prompt history recall and double-Escape workflows, and unblocks inline slash completion under claimed command states. Pure client-side UI behavior with zero third-party dependencies, issuing zero model requests.
 
 > **Package name:** the npm package is `@wenaixi/dsh-prompt-history`; the unscoped `dsh-prompt-history` is the upstream legacy package (1.13.4) and must not be installed.
 
@@ -54,7 +54,7 @@ dsh plugin --profile <profile> remove @wenaixi/dsh-prompt-history
 
 A keyboard-first ergonomics suite tailored for the DSH browser composer.
 
-During routine LLM-assisted development, manually retyping previous prompts, navigating across multi-line drafts, and repeatedly switching to the mouse for clipboard operations break the developer's train of thought. `@wenaixi/dsh-prompt-history` bridges mature terminal command-line muscle memory and Claude Code interaction patterns directly into the DSH browser workspace.
+During routine LLM-assisted development, manually retyping previous prompts, navigating across multi-line drafts, and repeatedly reaching for the mouse during edits break the developer's train of thought. `@wenaixi/dsh-prompt-history` bridges mature terminal command-line muscle memory and Claude Code interaction patterns directly into the DSH browser workspace.
 
 Client-side architectural boundaries:
 - **Zero session event pollution**: emits no synthetic session events and leaves the agent execution loop intact;
@@ -91,13 +91,10 @@ Client-side architectural boundaries:
 - **Chat snapshot read surface**: the engine reads the host chat viewport through `order` + `nodes.get(key)`; when `order` is not yet projected or empty it returns no messages (DSH 0.4 removed the legacy-node fallback). Lossless recall of long sessions is guaranteed by the input-side local history ring, not by the host snapshot.
 - **Instant reactive sync & seq deduplication**: instant reconciliation upon session switching; optimistic local drafts seamlessly merge with authoritative host echo events with zero cross-session pollution.
 
-### 5. Right-Click Direct Paste
-Right-clicking inside the composer pastes the clipboard without opening a context menu, matching Linux terminal behavior. Plain text, together with any chips already in the draft, goes through the same `insertText` pipeline as Ctrl+V. Image attachments are preserved only when the native paste command (`execCommand('paste')`) succeeds; when it is restricted and the code falls back to the async Clipboard API, only text is inserted.
-
-### 6. Claimed Inline Slash Completion
+### 5. Claimed Inline Slash Completion
 When the host claims a parameterized command (e.g., `/plan `), it transitions the input guard to the `claimed` tier. In vanilla DSH, `detectTrigger` unconditionally ignores subsequent slashes, preventing autocomplete for commands like `/plan /dsh-plugin-dev`. This plugin wraps the trigger controller and dynamically downgrades the guard to `plain` when the caret rests on an inline slash preceded by text, allowing parameter completions to trigger as expected while strictly suppressing false positives like URLs and `//`.
 
-### 7. Three Up/Down History Scopes: Current Session / Same Workspace (Default) / All Sessions
+### 6. Three Up/Down History Scopes: Current Session / Same Workspace (Default) / All Sessions
 History is persisted to browser `localStorage` in plaintext. Each session owns exactly one log under `dsh-prompt-history.session:<id>`; that log is the single source of truth and is bounded by the configured capacity limit. The Up/Down history scope (`historyScope`) only selects which stored session logs the ↑/↓ (and Ctrl+P/N) view aggregates; switching scopes never copies, rewrites, or deletes any session log:
 
 - `session` (Current session only): read only the current session's own log.
@@ -119,7 +116,6 @@ History is persisted to browser `localStorage` in plaintext. Each session owns e
 | `Home` / `End` | Inside history picker | Jumps to the top / bottom of the history list |
 | `Enter` / `Tab` | Inside history picker | Fills the highlighted entry into composer & closes overlay |
 | `Esc` | Inside history picker | Closes overlay and restores previous composer draft |
-| Right-click | Inside composer | Pastes clipboard text directly without opening context menu |
 
 ## Configuration Panel
 
@@ -137,7 +133,6 @@ The legacy `globalHistory` field is kept only for configuration migration and ol
 | Relative time | `relativeTime` | `true` | Displays a localized relative timestamp on each row (e.g., `5 min ago`; follows the UI language) |
 | Fuzzy match | `fuzzyMatch` | `true` | Enables character subsequence fuzzy filtering in history search |
 | Up/Down history scope | `historyScope` | `workspace` | `session` current session only / `workspace` member sessions of the same workspace (default) / `global` all sessions; double-Esc and Ctrl+R search always stay current-session only |
-| Right-click paste | `rightClickPaste` | `true` | Pastes clipboard directly on right-click; off restores context menu |
 | Ignore leading space | `ignoreLeadingSpace` | `false` | Omits prompts with leading space from history (matches Bash ignorespace for privacy; the persistent echo guard stores only non-cryptographic fingerprints (FNV-1a) and event identities, never the ignored text; short prompts can be recovered by offline dictionary enumeration, so the guard only guarantees no plaintext at rest and no cross-device transfer) |
 
 Configuration data flow:
@@ -164,11 +159,10 @@ src/
     history-overlay.ts     # History overlay controller: DOM skeleton, highlight slices, viewport placement
     i18n.ts                # Module-level translator for non-React code (T reads the active locale)
     input-triggers.ts      # Reversible sessionOf patch: relaxes the claimed inline-slash guard to plain
-    InputHistory.tsx       # Core interaction: arrow recall, double-Esc picker & right-click paste
+    InputHistory.tsx       # Core interaction: arrow recall & double-Esc picker
     workspace-context.ts   # Host workspace snapshot subscription: resolves workspaceId and member sessionIds, falls back to session
     locales.ts             # Bilingual i18n dictionaries (zh / en)
     nodes.ts               # Session snapshot message extraction
-    paste.ts               # Right-click paste insertion with truthful feedback (empty clipboard / host refusal)
     prefs.ts               # Config domain model: snapshot store, normalization, health diagnosis & self-healing
     SettingsCard.tsx       # Settings panel component: custom shell, official Switch, radio cards
 locale/                    # Plugin metadata i18n files (zh.json / en.json)
@@ -207,15 +201,15 @@ node scripts/update-badges.mjs --check
 pnpm verify:tokens test/fixtures/ui-theme-rc4
 ```
 
-The client bundle is emitted as a standard DSH `__ModuleLoader__` CJS factory closure, resolving dependencies entirely via host peer injections. Production artifacts weigh approximately 47 KB gzipped.
+The client bundle is emitted as a standard DSH `__ModuleLoader__` CJS factory closure, resolving dependencies entirely via host peer injections. Production artifacts weigh approximately 46 KB gzipped.
 
 ## FAQ
 
-**Why did the preset tiers and selection toolbar disappear after upgrading to 2.11.0?**
-2.11.0 removed the one-click setup presets (Minimal / Standard / Extended) and the "After selecting text" toolbar, copy-on-select and quote insertion. Selecting text no longer triggers any plugin action; history recall and right-click paste are unchanged. Legacy `copyMode` / `copyOnSelect` keys left in old profiles or localStorage are ignored: they neither block plugin loading nor prevent other settings from being saved.
+**Why did the preset tiers, selection toolbar and right-click paste disappear after upgrading to 2.12.0?**
+2.11.0 removed the one-click setup presets (Minimal / Standard / Extended) and the "After selecting text" toolbar, copy-on-select and quote insertion; 2.12.0 also removed right-click direct paste. Selecting text or right-clicking no longer triggers any plugin action; the browser context menu and Ctrl+C / Ctrl+V keep working. Legacy `copyMode` / `copyOnSelect` / `rightClickPaste` keys left in old profiles or localStorage are ignored: they neither block plugin loading nor prevent other settings from being saved.
 
 **Why does modifying settings fail with `settings/rejected` after an upgrade?**
-The Host usually rejects a save because a value is invalid (for example a history limit outside 10-1000). Click "Auto-heal now" on the settings card: it rewrites all 9 fields with the current valid values and resubmits them to the Host.
+The Host usually rejects a save because a value is invalid (for example a history limit outside 10-1000). Click "Auto-heal now" on the settings card: it rewrites all 8 fields with the current valid values and resubmits them to the Host.
 
 **Why is there no Save button on the settings card?**
 The plugin follows modern desktop and terminal tool design principles: settings take effect immediately upon change. Every toggle or selection change invokes `ConfigForm.mutate` against the host store, serialized and guarded by revision preconditions.

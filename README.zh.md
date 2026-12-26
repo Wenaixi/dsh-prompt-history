@@ -10,10 +10,10 @@
 
 <p align="center">
   <img src="./assets/icon.png" alt="@wenaixi/dsh-prompt-history" width="128" height="128"><br/>
-  <em>DSH Web 输入框的终端级交互：Claude Code 式提示词历史、右键直接粘贴与行内斜杠补全。</em>
+  <em>DSH Web 输入框的终端级交互：Claude Code 式提示词历史、双击 Esc 历史搜索与行内斜杠补全。</em>
 </p>
 
-DeepSeek Harness (DSH) Web GUI 输入框交互增强插件。完整复刻 Claude Code 的方向键历史遍历与双击 Esc 交互逻辑，提供鼠标右键直接粘贴与认领态行内斜杠智能补全。纯前端交互增强，零第三方依赖，不发起任何模型请求。
+DeepSeek Harness (DSH) Web GUI 输入框交互增强插件。完整复刻 Claude Code 的方向键历史遍历与双击 Esc 交互逻辑，并提供认领态行内斜杠智能补全。纯前端交互增强，零第三方依赖，不发起任何模型请求。
 
 > **包名**：npm 包名是 `@wenaixi/dsh-prompt-history`；无 scope 的 `dsh-prompt-history` 是上游旧版（1.13.4），不要安装。
 
@@ -54,7 +54,7 @@ dsh plugin --profile <profile> remove @wenaixi/dsh-prompt-history
 
 一套专为 DSH 网页输入框打造的键盘优先交互增强套件。
 
-在大模型日常编码与会话交互中，频繁手工重输前序提示词、在多行命令中上下查找、反复在浏览器里复制粘贴，严重打断思考心流。`@wenaixi/dsh-prompt-history` 把成熟终端环境与 Claude Code 的高频操作习惯无缝移植到 DSH 浏览器半区。
+在大模型日常编码与会话交互中，频繁手工重输前序提示词、在多行命令中上下查找、反复复制粘贴，严重打断思考心流。`@wenaixi/dsh-prompt-history` 把成熟终端环境与 Claude Code 的高频操作习惯无缝移植到 DSH 浏览器半区。
 
 纯前端行为边界：
 - 零会话事件污染：不向会话产生多余系统事件，不改动 agent 执行循环；
@@ -91,13 +91,10 @@ dsh plugin --profile <profile> remove @wenaixi/dsh-prompt-history
 - **聊天快照读取面**：通过宿主聊天视口的 `order` + `nodes.get(key)` 提取消息；`order` 尚未投影或为空时返回空列表（DSH 0.4 已移除旧宿主的备用全量节点回退）。长会话历史回溯的无损性由输入端本地历史环保证，不依赖宿主快照。
 - **会话无缝切换与权威 seq 去重**：切换会话时毫秒级即时响应式吸收，本地即发即入库草稿与服务端真实回声精准融合，新会话绝对纯净不串味。
 
-### 5. 鼠标右键直接粘贴
-在输入框内单击鼠标右键直接粘贴系统剪贴板内容，不弹出右键菜单，复刻 Linux 终端体验：纯文本与草稿内已有的引用 chip 走与 Ctrl+V 相同的 insertText 管线；图片附件仅在原生粘贴命令（execCommand('paste')）可用时保留，受限而回退到异步 Clipboard API 时只插入文本。
-
-### 6. 认领态行内斜杠补全
+### 5. 认领态行内斜杠补全
 宿主在认领带参前导命令（如 `/plan `）后会进入 `claimed` 保护阶段，其底层 `detectTrigger` 会无差别跳过后续所有斜杠，导致在裸宿主上键入 `/plan /dsh-plugin-dev` 时完全无法唤出技能补全。本插件注入 `inputTriggers` 服务：在光标位于行内斜杠时将守卫动态放宽至 `plain`，使命令参数中的技能补全按预期弹出，同时严格抑制 URL 与 `//` 伪触发。
 
-### 7. 三态上下键历史：仅当前会话 / 同一工作区（默认）/ 所有会话
+### 6. 三态上下键历史：仅当前会话 / 同一工作区（默认）/ 所有会话
 历史以明文持久化在浏览器 localStorage 中：每个会话只有一份日志键 `dsh-prompt-history.session:<id>`，它是唯一真源，受条数上限约束。上下键回溯（↑↓、Ctrl+P/N）的范围由设置项 `historyScope` 决定，三态只改变“看哪一批会话日志”，切换范围不会复制、改写或删除任何会话日志：
 
 - `session`（仅当前会话）：只读当前会话自己的日志；
@@ -119,7 +116,6 @@ dsh plugin --profile <profile> remove @wenaixi/dsh-prompt-history
 | `Home` / `End` | 历史列表浮层内 | 直达历史列表最顶端 / 最底端 |
 | `Enter` / `Tab` | 历史列表浮层内 | 将当前高亮历史条目回填至输入框并关闭浮层 |
 | `Esc` | 历史列表浮层内 | 关闭浮层并还原打开前的输入框内容 |
-| 鼠标右键 | 输入框内 | 直接粘贴剪贴板内容（免弹菜单） |
 
 ## 配置面板
 
@@ -137,7 +133,6 @@ dsh plugin --profile <profile> remove @wenaixi/dsh-prompt-history
 | 显示相对时间 | `relativeTime` | `true` | 历史列表中每行显示本地化的相对时间戳（如「5分钟前」，随界面语言） |
 | 模糊匹配 | `fuzzyMatch` | `true` | 历史列表过滤时允许字符子序列模糊匹配 |
 | 上下键历史范围 | `historyScope` | `workspace` | `session` 仅当前会话 / `workspace` 同一工作区成员会话（默认）/ `global` 所有会话；双击 Esc 与 Ctrl+R 搜索始终只显示当前会话 |
-| 右键直接粘贴 | `rightClickPaste` | `true` | 输入框内右键直接粘贴剪贴板内容，关闭则显示原生菜单 |
 | 忽略前导空格 | `ignoreLeadingSpace` | `false` | 以空格开头的提示词不记录入历史（对齐 Bash ignorespace，敏感指令阅后即焚；回声抑制护栏只保存非加密指纹（FNV-1a）与事件身份，不保存被忽略正文；短提示词可被离线字典枚举还原，护栏只保证不存原文、不跨设备传输） |
 
 配置数据流通路：
@@ -158,17 +153,16 @@ src/
     claim-guard.ts         # 纯函数 hasInlineSlash：认领态行内斜杠判定
     draft-submission.ts    # 提交草稿的会话归属判定：防止上一会话残留草稿写进另一会话历史
     editor.ts              # 输入框 DOM 访问、光标计算与 Lexical 行数解析
-    feedback.ts            # 瞬时提示 pill 的渲染与清理（粘贴反馈、Esc 提示等）
+    feedback.ts            # 瞬时提示 pill 的渲染与清理（Esc 提示等）
     history-engine.ts      # 无头状态机：历史环、seq 去重、上下浏览、双击 Esc 与搜索态
     history-model.ts       # 纯模型：历史环管理、过滤、高亮夹取与时间格式化
     history-overlay.ts     # 历史浮层控制器：DOM 骨架、高亮切片与视口避让定位
     i18n.ts                # 非 React 代码的模块级翻译器（T 读取当前语言）
     input-triggers.ts      # sessionOf 可逆补丁：认领态行内斜杠降级为 plain
-    InputHistory.tsx       # 交互主体：方向键召回、双击 Esc 列表与右键粘贴
+    InputHistory.tsx       # 交互主体：方向键召回与双击 Esc 列表
     workspace-context.ts   # 宿主工作区快照订阅：解析 workspaceId 与成员 sessionIds，缺失时保守退回会话
     locales.ts             # 中英文双语本地化字典
     nodes.ts               # 会话快照消息节点解析提取
-    paste.ts               # 右键粘贴的增量插入与真实结果反馈（空剪贴板 / 宿主拒绝）
     prefs.ts               # 配置领域模型：快照 Store、归一化、健康诊断与损坏自愈
     SettingsCard.tsx       # 配置卡组件：自绘外壳、官方 Switch 与单选面板
 locale/                    # 插件元数据多语言文件（zh.json / en.json）
@@ -207,15 +201,15 @@ node scripts/update-badges.mjs --check
 pnpm verify:tokens test/fixtures/ui-theme-rc4
 ```
 
-客户端产物输出为 DSH 规范的 `__ModuleLoader__` CJS factory 闭包，依赖全部走宿主 peer 注入，生产构建产物压缩后约 47 KB（gzip）。
+客户端产物输出为 DSH 规范的 `__ModuleLoader__` CJS factory 闭包，依赖全部走宿主 peer 注入，生产构建产物压缩后约 46 KB（gzip）。
 
 ## 常见问题
 
-**为什么升级到 2.11.0 后看不到预设档位和划词工具栏了？**
-2.11.0 删除了设置卡的「常用配置一键套用」（极简 / 标准 / 增强）与「选中文本后」的弹出工具栏、选中即复制和引用插入；选中文字不再触发插件动作，历史回溯与右键直接粘贴保持不变。旧 profile 或旧 localStorage 中残留的 `copyMode` / `copyOnSelect` 会被忽略，不会阻断插件加载，也不影响其它设置的保存。
+**为什么升级到 2.12.0 后看不到预设档位、划词工具栏和右键直接粘贴了？**
+2.11.0 删除了设置卡的「常用配置一键套用」（极简 / 标准 / 增强）与「选中文本后」的弹出工具栏、选中即复制和引用插入；2.12.0 又删除了鼠标右键直接粘贴。选中文字与右键点击都不再触发插件动作，浏览器原生右键菜单与 Ctrl+C / Ctrl+V 照常可用。旧 profile 或旧 localStorage 中残留的 `copyMode` / `copyOnSelect` / `rightClickPaste` 会被忽略，不会阻断插件加载，也不影响其它设置的保存。
 
 **升级插件后修改配置提示拒绝（settings/rejected）？**
-保存被拒通常来自值不合法（例如历史条数超出 10-1000 的区间）。点击配置卡上的「立即自愈修复」，会用当前有效值重写 9 个字段并重新提交宿主。
+保存被拒通常来自值不合法（例如历史条数超出 10-1000 的区间）。点击配置卡上的「立即自愈修复」，会用当前有效值重写 8 个字段并重新提交宿主。
 
 **为什么配置卡片没有提供保存按钮？**
 本插件践行现代桌面端与终端工具的设计准则：设置改动即生效。每次拨动开关或切换单选块，都会立即触发 `ConfigForm.mutate` 写回宿主配置层，连点操作由宿主写入队列与版本号栅栏机制安全保障。

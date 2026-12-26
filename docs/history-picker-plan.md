@@ -1,6 +1,6 @@
 # 输入历史列表选择器：深度实现计划
 
-> 历史方案快照（2026-10-05），当前行为以 README/CLAUDE.md 为准。文中 `historyGesture` 字段、`prefs-model.ts` 文件名、「六个字段」计数与「不实现双击 Esc 清空」的结论均已过时，下方就地标注。2.11.0 又移除了设置预设档位与划词复制/引用（`copyMode`），文中相关描述同样只作历史参考。
+> 历史方案快照（2026-10-05），当前行为以 README/CLAUDE.md 为准。文中 `historyGesture` 字段、`prefs-model.ts` 文件名、「六个字段」计数与「不实现双击 Esc 清空」的结论均已过时，下方就地标注。2.11.0 又移除了设置预设档位与划词复制/引用（`copyMode`），2.12.0 移除了右键直接粘贴（`rightClickPaste`），文中相关描述同样只作历史参考。
 
 日期：2026-10-05　仓库：dsh-prompt-history　状态：**已实现**（2026-10-05 完成全部六阶段，隔离 profile prompt-history-e2e-v3 验收通过；2026-10-06 设置界面迁移到官方 SettingsForm 体系后回归通过）
 
@@ -110,7 +110,7 @@
 | `src/client/InputHistory.tsx` | `SearchState` 改为列表态；新增双击 Esc 判定；Escape 优先级仲裁；卸载 cleanup |
 | `src/client/index.ts` | SETTINGS_CSS 追加 `.dsh-ph-history*` 样式 |
 | `src/client/locales.ts` | 新增面板与手势文案键（zh/en 键集合由 `Record<keyof typeof zh, string>` 强制对齐） |
-| `src/index.ts` | 新增 `historyGesture` 字段（`ctrlR` / `esc` / `both`），默认 `both`，`.volatile()`（过时：该字段已移除，当前为九个字段） |
+| `src/index.ts` | 新增 `historyGesture` 字段（`ctrlR` / `esc` / `both`），默认 `both`，`.volatile()`（过时：该字段已移除，当前为八个字段） |
 | `cordis.patch.yml` | **必须同步写全九个字段的默认值**，否则 config-editor 判定被更高层覆盖并返回 `settings/rejected` |
 | `src/client/prefs.ts`（原 `prefs-model.ts`，已更名） | `PluginPrefs` 加 `historyGesture`（过时：字段已移除）；`DEFAULT_PREFS`、`FIELDS`、`normalizePrefs`、`parseLegacyPrefs` 同步 |
 | `src/client/SettingsCard.tsx` | 「输入历史」分组加一行三选（用 `ChoiceRow`，不用 SegmentedControl，因为每项要带说明） |
