@@ -1,8 +1,7 @@
 /**
- * 插件内瞬时提示 pill（已复制 / 粘贴被拒等）的 Vanilla DOM 渲染与清理。
- * 不依赖 React，供粘贴与历史交互的提示共用。
+ * 插件内瞬时提示 pill（「再按一次 Esc 清空输入」）的 Vanilla DOM 渲染与清理。
+ * 不依赖 React，供历史交互的提示使用。
  */
-import { T } from './i18n.ts'
 
 /**
  * 仍在 800ms 计时中的提示 pill：定时器句柄与节点一起登记。
@@ -13,24 +12,15 @@ import { T } from './i18n.ts'
 const pills = new Set<{ timer: number; node: HTMLDivElement }>()
 
 /**
- * A brief feedback pill (已复制 / 粘贴被拒 …) near the given rect.
- *
- * 这个 pill 是粘贴拒绝、「再按一次 Esc」等操作的唯一反馈，且 800ms 后就被移除，
- * 读屏用户只能靠 live region 听到它：普通提示用 status/polite，错误用 alert/assertive。
+ * 显示一条 800ms 后自动移除的提示 pill。
+ * 读屏用户靠 live region 听到它：普通提示使用 status/polite。
  */
-export function flashCopied(rect?: DOMRect | null, text?: string, urgent = false): void {
-  const label = text ?? T('pill.copied')
-  let x = 8
-  let y = 8
-  if (rect !== undefined && rect !== null && (rect.width > 0 || rect.height > 0)) {
-    x = Math.max(4, Math.min(rect.left, window.innerWidth - 90))
-    y = Math.max(4, rect.top - 26)
-  }
+export function flashHint(text: string): void {
   const pill = document.createElement('div')
-  pill.textContent = label
-  pill.setAttribute('role', urgent ? 'alert' : 'status')
-  pill.setAttribute('aria-live', urgent ? 'assertive' : 'polite')
-  pill.style.cssText = `position:fixed;left:${x}px;top:${y}px;z-index:2147483000;` +
+  pill.textContent = text
+  pill.setAttribute('role', 'status')
+  pill.setAttribute('aria-live', 'polite')
+  pill.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483000;' +
     'padding:3px 8px;border-radius:6px;pointer-events:none;' +
     'background:var(--dsw-specific-tip);border:1px solid var(--dsw-alias-border-l1);' +
     'color:var(--dsw-alias-label-primary);font:12px system-ui,sans-serif;' +

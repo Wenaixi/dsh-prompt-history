@@ -1,18 +1,17 @@
 /**
- * InputHistory: bash-like prompt history + right-click paste for the composer
- * (dsh-prompt-history). Renders nothing — it mounts capture-phase listeners on
- * the document while the session's composer card is live.
+ * InputHistory: bash-like prompt history for the composer (dsh-prompt-history).
+ * Renders nothing — it mounts a capture-phase keydown listener on the document
+ * while the session's composer card is live.
  *
  * 核心交互状态机已全部下沉至 PromptHistoryEngine（纯 TypeScript 深模块），
  * 浮层 DOM 渲染由 HistoryOverlayController 接管。本模块采用 Coordinator 模式，
- * 拆解为 2 个单一职责的正交 Hooks，消灭发散式变化坏味道。
+ * 只保留历史键盘调度一个专用 Hook。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { getPrefs, subscribePrefsNow } from './prefs.ts'
-import { flashCopied } from './feedback.ts'
-import { pasteTextInto } from './paste.ts'
+import { flashHint } from './feedback.ts'
 import {
   HistoryOverlayController,
   type HistoryPanelView,
@@ -69,18 +68,13 @@ interface ChatViewsLike {
 }
 
 /**
- * 宿主 inputActions 的最小面：本插件只用这四个动作。
+ * 宿主 inputActions 的最小面：本插件只用 setDraft。
  *
  * 完整契约见 dsh-client-ui-conversation 的 input.d.ts。setDraft 是整段替换，
- * 会移除内联引用芯片；insertText 才是保留芯片的增量编辑。
+ * 会移除草稿里现存的内联引用芯片，因此只在历史回填时使用。
  */
 export interface LiveInputActions {
   setDraft: (text: string) => void
-  captureInsertion: () => { readonly start: number; readonly end: number; readonly draftRev: number }
-  insertText: (
-    text: string,
-    span: { readonly start: number; readonly end: number; readonly draftRev: number },
-  ) => boolean
 }
 
 /** 实时活跃编辑上下文，供全局事件监听器安全读取防闭包过期。 */
@@ -91,82 +85,7 @@ export interface LiveEditorContext {
   inputActions: LiveInputActions
 }
 
-/**
- * Hook 1: 终端风格鼠标右键直接粘贴。
- */
-function useRightClickPaste(
-  liveRef: React.RefObject<LiveEditorContext>,
-  getOwnCard: () => Element | null,
-): void {
-  useEffect(() => {
-    // 卸载代次守卫：剪贴板 Promise 可能在组件卸载后才回调。
-    let alive = true
-    /**
-     * 把系统剪贴板粘进编辑器。
-     * @returns 是否已接管本次右键；false 时调用方不得 preventDefault，保留原生菜单。
-     */
-    const pasteInto = (host: HTMLElement): boolean => {
-      // 非安全上下文里 navigator.clipboard 是 undefined：读 .readText 会同步抛
-      // TypeError，异步回退与拒绝提示都永远跑不到。先判能力，再决定是否接管。
-      const canReadClipboard = typeof navigator.clipboard?.readText === 'function'
-      focusEditor(host)
-      let nativePaste = false
-      try {
-        nativePaste = document.execCommand('paste')
-      } catch {
-        nativePaste = false
-      }
-      if (nativePaste) return true
-      if (!canReadClipboard) return false
-      void navigator.clipboard.readText().then(
-        (text) => {
-          if (!alive || liveRef.current === null) return
-          const live = liveRef.current
-          if (live === null) return
-          // 用宿主的增量插入，而不是整段 setDraft：后者会移除草稿里的内联
-          // 引用芯片。空文本与宿主拒绝插入都在 paste.ts 里给出可见反馈，
-          // 因为右键菜单已被 preventDefault 吞掉。
-          pasteTextInto(text, live.inputActions)
-        },
-        () => {
-          // 读剪贴板被拒（非安全上下文 / 用户未授权）时原生右键菜单已被
-          // preventDefault 吞掉，必须给可见反馈，否则用户右键后毫无反应。
-          if (!alive) return
-          flashCopied(null, T('pill.pasteDenied'), true)
-        },
-      )
-      return true
-    }
-
-    const onContextMenu = (e: MouseEvent): void => {
-      if (!getPrefs().rightClickPaste) return
-      const target = e.target
-      if (!isEditorTarget(target)) return
-      // 多会话并存时 document 级监听会被每个实例收到：只处理发生在
-      // 本实例自己卡片里的事件，否则会把别的会话草稿粘进本会话。
-      const card = composerCardOf(target)
-      if (card === null || card !== getOwnCard()) return
-      const host = editorHost(card)
-      if (host === null) return
-      const live = liveRef.current
-      if (live === null) return
-      if (BUSY_PHASES.has(live.phase) || live.removed) return
-      // 既无同步 execCommand('paste') 也无异步剪贴板读取时，不接管事件：
-      // 保留浏览器原生右键菜单，用户仍能用菜单里的粘贴。
-      if (!pasteInto(host)) return
-      e.preventDefault()
-      e.stopPropagation()
-    }
-
-    document.addEventListener('contextmenu', onContextMenu, true)
-    return () => {
-      alive = false
-      document.removeEventListener('contextmenu', onContextMenu, true)
-    }
-  }, [liveRef, getOwnCard])
-}
-
-/** Hook 2: 提示词历史键盘事件调度与引擎动作派发。 */
+/** 提示词历史键盘事件调度与引擎动作派发。 */
 function usePromptHistoryHotkeys(params: {
   engine: PromptHistoryEngine
   liveRef: React.RefObject<LiveEditorContext>
@@ -346,14 +265,14 @@ export function InputHistory(props: InputHistoryProps): React.JSX.Element {
    * 的渲染（流式输出、phase 变化）会让浮层就此消失且不再重绘，而 engine 仍
    * 停在 searching 模式，Enter 入库与菜单判断被连带抑制。
    *
-   * 依赖里只有 overlay 与 liveRef（都是稳定引用）；T / flashCopied 是模块级导入。
+   * 依赖里只有 overlay 与 liveRef（都是稳定引用）；T / flashHint 是模块级导入。
    * 因为 renderSnapshot 需要反过来调用 applyAction，这里用 ref 打破循环。 */
   const applyActionRef = useRef<(action: EngineAction) => void>(() => {})
   const applyAction = useCallback((action: EngineAction): void => {
     if (action.type === 'none') return
     if (action.type === 'set-draft') {
       // 唯一出口守卫：浮层的鼠标采纳/取消也走这里。发送中改写草稿会覆盖
-      // 正在发送的文档，随后被 commit-draft 清掉；键盘与右键路径早已判
+      // 正在发送的文档，随后被 commit-draft 清掉；键盘路径早已判
       // BUSY_PHASES，这里补齐最后一条入口。hide-panel 等其它动作不受影响。
       //
       // 丢弃 set-draft 时必须同时收起浮层：cancelSearch/acceptSearch 在返回
@@ -375,7 +294,7 @@ export function InputHistory(props: InputHistoryProps): React.JSX.Element {
     } else if (action.type === 'hide-panel') {
       overlay.hide()
     } else if (action.type === 'flash-hint') {
-      flashCopied(null, T(action.hintKey))
+      flashHint(T(action.hintKey))
     }
   }, [liveRef, overlay, getOwnCard])
   // ref 的写入放在 effect 里：React 明确要求不在渲染期读写 ref.current
@@ -488,9 +407,8 @@ export function InputHistory(props: InputHistoryProps): React.JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft])
 
-  // 挂载 2 个单一职责的正交 Hooks
+  // 挂载提示词历史键盘调度 Hook
   usePromptHistoryHotkeys({ engine, liveRef, overlay, applyAction, getOwnCard })
-  useRightClickPaste(liveRef, getOwnCard)
 
   return <span ref={markerRef} style={{ display: 'none' }} aria-hidden="true" />
 }

@@ -173,9 +173,8 @@ test('真实 Context：settings 重载不叠加 effect，旧 configure 随注入
   await fiber?.dispose?.()
 })
 
-test('Config schema 的九个字段全部 volatile 且默认值与 patch 一致', () => {
+test('Config schema 的八个字段全部 volatile 且默认值与 patch 一致', () => {
   const expected: Record<string, unknown> = {
-    rightClickPaste: true,
     historyEnabled: true,
     doubleEsc: true,
     maxHistoryItems: 100,
@@ -225,7 +224,6 @@ test('Config schema 真正走 resolve：默认值逐字段解包、patch 同值�
   // 只查 Config.dict 的元信息不会触发 volatile 路径校验，也不会暴露默认值
   // 在解析期的错误。volatile 字段解析后是引用包装，必须逐字段 .get() 解包。
   const expected: Record<string, unknown> = {
-    rightClickPaste: true,
     historyEnabled: true,
     doubleEsc: true,
     maxHistoryItems: 100,
@@ -247,14 +245,14 @@ test('Config schema 真正走 resolve：默认值逐字段解包、patch 同值�
     assert.equal(unwrap(resolved, key), expected[key], `${key} 的 resolve 默认值`)
   }
 
-  // patch 里写的就是这 9 个值：同值必须被接受，否则默认 profile 下插件装不上。
+  // patch 里写的就是这 8 个值：同值必须被接受，否则默认 profile 下插件装不上。
   const fromPatch = Config({ ...expected } as never) as unknown as Record<string, unknown>
   for (const key of Object.keys(expected)) {
     assert.equal(unwrap(fromPatch, key), expected[key], `${key} 的 patch 同值解析`)
   }
 
   // 旧 profile 里残留的已删除字段必须被宽容接受，不能阻断插件加载。
-  const legacy = Config({ ...expected, copyMode: 'auto' } as never) as unknown as Record<string, unknown>
+  const legacy = Config({ ...expected, copyMode: 'auto', rightClickPaste: false } as never) as unknown as Record<string, unknown>
   for (const key of Object.keys(expected)) {
     assert.equal(unwrap(legacy, key), expected[key], `${key} 的旧配置兼容默认值`)
   }

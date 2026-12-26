@@ -18,8 +18,6 @@ export type PrefOp =
 
 /** 插件的用户偏好，字段名与宿主 Config schema 一一对应。 */
 export interface PluginPrefs {
-  /** 输入框上右键是否直接粘贴剪贴板内容。 */
-  rightClickPaste: boolean
   /** 上下键历史是否启用；关闭后全部历史行为交还宿主。 */
   historyEnabled: boolean
   /** 双击 Esc 是否启用（非空清空 / 空草稿开列表）；关闭后 Esc 完全交还宿主。 */
@@ -39,7 +37,6 @@ export interface PluginPrefs {
 }
 
 export const DEFAULT_PREFS: PluginPrefs = {
-  rightClickPaste: true,
   historyEnabled: true,
   doubleEsc: true,
   maxHistoryItems: 100,
@@ -93,7 +90,7 @@ export function historyLimitChoices(current: number, presets: readonly number[])
 
 /** 字段写入顺序固定，便于宿主合并与回读时逐字段比对。 */
 const FIELDS = [
-  'rightClickPaste', 'historyEnabled', 'doubleEsc',
+  'historyEnabled', 'doubleEsc',
   'maxHistoryItems', 'relativeTime', 'fuzzyMatch', 'historyScope',
   'globalHistory', 'ignoreLeadingSpace',
 ] as const
@@ -140,7 +137,6 @@ export function normalizePrefs(raw: unknown): PluginPrefs {
   if (!isRecord(raw)) return { ...DEFAULT_PREFS }
   const historyScope = historyScopeOf(raw, DEFAULT_PREFS.historyScope)
   return {
-    rightClickPaste: boolOf(raw.rightClickPaste, DEFAULT_PREFS.rightClickPaste),
     historyEnabled: boolOf(raw.historyEnabled, DEFAULT_PREFS.historyEnabled),
     doubleEsc: boolOf(raw.doubleEsc, DEFAULT_PREFS.doubleEsc),
     maxHistoryItems: intOf(raw.maxHistoryItems, DEFAULT_PREFS.maxHistoryItems),
@@ -152,7 +148,7 @@ export function normalizePrefs(raw: unknown): PluginPrefs {
   }
 }
 
-/** 解析旧 localStorage 载荷；已删除的 copyMode 与 copyOnSelect 直接忽略。 */
+/** 解析旧 localStorage 载荷；已删除的 copyMode、copyOnSelect 与 rightClickPaste 直接忽略。 */
 export function parseLegacyPrefs(raw: string | null | undefined): PluginPrefs {
   if (raw === null || raw === undefined) return { ...DEFAULT_PREFS }
   try {
@@ -160,7 +156,6 @@ export function parseLegacyPrefs(raw: string | null | undefined): PluginPrefs {
     if (!isRecord(parsed)) return { ...DEFAULT_PREFS }
     const historyScope = historyScopeOf(parsed, DEFAULT_PREFS.historyScope)
     return {
-      rightClickPaste: boolOf(parsed.rightClickPaste, DEFAULT_PREFS.rightClickPaste),
       historyEnabled: boolOf(parsed.historyEnabled, DEFAULT_PREFS.historyEnabled),
       doubleEsc: boolOf(parsed.doubleEsc, DEFAULT_PREFS.doubleEsc),
       maxHistoryItems: intOf(parsed.maxHistoryItems, DEFAULT_PREFS.maxHistoryItems),
@@ -193,7 +188,7 @@ export function prefsEqual(a: PluginPrefs, b: PluginPrefs): boolean {
  * set——全默认值的显式覆盖会一条操作都不发，永远留在 user 层。按存在性发
  * unset 才能把覆盖真正撤掉。
  *
- * 只处理 9 个标准字段：非 schema 键会被宿主以 not volatile 拒绝，不能出现在
+ * 只处理 8 个标准字段：非 schema 键会被宿主以 not volatile 拒绝，不能出现在
  * 这批操作里。
  *
  * @param user - 宿主快照的 user 层原始对象（已由宿主投影）。
@@ -220,7 +215,7 @@ export interface ConfigHealthReport {
   unknownKeys: string[]
   /** 类型不匹配或非法的字段列表。 */
   invalidKeys: string[]
-  /** 9 个核心标准字段是否全部有效存在。 */
+  /** 8 个核心标准字段是否全部有效存在。 */
   isComplete: boolean
   /** 诊断说明摘要（zh）。 */
   summary: string
@@ -232,7 +227,7 @@ export interface ConfigHealthReport {
 export interface ExtractedConfigResult {
   /** 抢救并清洗后的标准配置（缺失或损坏项已用默认值补齐）。 */
   prefs: PluginPrefs
-  /** 成功抢救并保留的有效字段数量（0..9）。 */
+  /** 成功抢救并保留的有效字段数量（0..8）。 */
   salvagedCount: number
   /** 修复详情记录。 */
   repairs: string[]
@@ -260,7 +255,7 @@ export function analyzeConfigHealth(raw: unknown, userLayer?: unknown): ConfigHe
     }
   }
 
-  // 1. 检查 9 个标准字段的完整性与类型有效性
+  // 1. 检查 8 个标准字段的完整性与类型有效性
   for (const field of FIELDS) {
     if (!(field in raw) || raw[field] === undefined) {
       missingKeys.push(field)
@@ -346,7 +341,6 @@ export function extractValidConfig(raw: unknown, fallback: PluginPrefs = DEFAULT
   }
 
   const prefs: PluginPrefs = {
-    rightClickPaste: extractBool('rightClickPaste'),
     historyEnabled: extractBool('historyEnabled'),
     doubleEsc: extractBool('doubleEsc'),
     maxHistoryItems,
@@ -367,12 +361,12 @@ export function extractValidConfig(raw: unknown, fallback: PluginPrefs = DEFAULT
 }
 
 /**
- * 生成自愈重构操作流：对 9 个标准字段生成全量 set
+ * 生成自愈重构操作流：对 8 个标准字段生成全量 set
  * （写全所有字段，满足宿主深比较与 patch 约束）。
  *
  * 不生成任何 unset：宿主投影给客户端的 user 层已经过 projectForm 过滤，
  * 只含 schema 字段，未知脏键永远不会出现在这里；即便出现，宿主写入校验
- * 也会以 not volatile 拒绝非 schema 键。对 9 字段以外的键发 unset 必然整批失败，
+ * 也会以 not volatile 拒绝非 schema 键。对 8 字段以外的键发 unset 必然整批失败，
  * 反而让这次自愈什么也写不进去。
  */
 export function generateHealingOps(extractedPrefs: PluginPrefs): PrefOp[] {

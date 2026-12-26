@@ -72,7 +72,7 @@ function hostOffsetOf(host: HTMLElement, node: Node, offset: number): number {
     }
   } else if (node.nodeType === 1 /* Node.ELEMENT_NODE */) {
     // 元素锚点（Lexical 的空段落或段落边界）：offset 是子节点索引，不是文本偏移。
-    // 直接走文本遍历会匹配不到该元素、一路累加到全文末尾，右键粘贴的落点就偏了。
+    // 直接走文本遍历会匹配不到该元素、一路累加到全文末尾，光标落点就偏了。
     // 用 Range 取「host 起点 → 该元素钳制后的子节点位置」之间的文档序文本长度。
     try {
       const range = document.createRange()

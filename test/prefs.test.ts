@@ -50,7 +50,7 @@ test('historyScope 三态与旧 globalHistory 兼容迁移', () => {
   assert.equal(normalizePrefs({ historyScope: 'session', globalHistory: true }).globalHistory, false)
 })
 
-test('旧载荷中的 copyMode / copyOnSelect 被忽略，其余字段照常迁移', () => {
+test('旧载荷中的 copyMode / copyOnSelect / rightClickPaste 被忽略，其余字段照常迁移', () => {
   const parsed = parseLegacyPrefs(JSON.stringify({
     copyMode: 'auto',
     copyOnSelect: true,
@@ -58,7 +58,6 @@ test('旧载荷中的 copyMode / copyOnSelect 被忽略，其余字段照常迁�
     globalHistory: true,
   }))
   assert.deepEqual(parsed, {
-    rightClickPaste: false,
     historyEnabled: true,
     doubleEsc: true,
     maxHistoryItems: 100,
@@ -69,7 +68,10 @@ test('旧载荷中的 copyMode / copyOnSelect 被忽略，其余字段照常迁�
     ignoreLeadingSpace: false,
   } satisfies PluginPrefs)
   assert.equal('copyMode' in parsed, false, '已删除字段不得进入模型')
-  assert.equal('copyMode' in normalizePrefs({ copyMode: 'toolbar', copyOnSelect: true }), false)
+  assert.equal('rightClickPaste' in parsed, false, '已删除字段不得进入模型')
+  const normalized = normalizePrefs({ copyMode: 'toolbar', copyOnSelect: true, rightClickPaste: false })
+  assert.equal('copyMode' in normalized, false)
+  assert.equal('rightClickPaste' in normalized, false)
 })
 
 test('normalizes the boolean prefs field by field', () => {
@@ -119,9 +121,8 @@ test('falls back safely for malformed JSON and invalid values', () => {
   assert.deepEqual(parseLegacyPrefs(JSON.stringify({ historyScope: 'nowhere', rightClickPaste: 1 })), DEFAULT_PREFS)
 })
 
-test('normalizes a host value field by field and ignores removed copy fields', () => {
-  assert.deepEqual(normalizePrefs({ copyMode: 'auto', copyOnSelect: true }), {
-    rightClickPaste: true,
+test('normalizes a host value field by field and ignores removed copy and paste fields', () => {
+  assert.deepEqual(normalizePrefs({ copyMode: 'auto', copyOnSelect: true, rightClickPaste: false }), {
     historyEnabled: true,
     doubleEsc: true,
     maxHistoryItems: 100,
@@ -141,11 +142,10 @@ test('normalizes non-object host values to the defaults', () => {
 
 test('writes every field as one set operation in a fixed order', () => {
   assert.deepEqual(prefsOps({
-    rightClickPaste: false, historyEnabled: false, doubleEsc: false,
+    historyEnabled: false, doubleEsc: false,
     maxHistoryItems: 50, relativeTime: false, fuzzyMatch: false, historyScope: 'global', globalHistory: true,
     ignoreLeadingSpace: false,
   }), [
-    { op: 'set', path: ['rightClickPaste'], value: false },
     { op: 'set', path: ['historyEnabled'], value: false },
     { op: 'set', path: ['doubleEsc'], value: false },
     { op: 'set', path: ['maxHistoryItems'], value: 50 },
@@ -158,9 +158,8 @@ test('writes every field as one set operation in a fixed order', () => {
 })
 
 test('plans one-time migration only while the host has no user layer', () => {
-  const raw = JSON.stringify({ copyOnSelect: true, copyMode: 'auto' })
+  const raw = JSON.stringify({ copyOnSelect: true, copyMode: 'auto', rightClickPaste: false })
   assert.deepEqual(planLegacyMigration(undefined, raw), [
-    { op: 'set', path: ['rightClickPaste'], value: true },
     { op: 'set', path: ['historyEnabled'], value: true },
     { op: 'set', path: ['doubleEsc'], value: true },
     { op: 'set', path: ['maxHistoryItems'], value: 100 },
@@ -179,7 +178,6 @@ test('treats an empty user layer as never written', () => {
   // 宿主对没有用户覆盖的命名空间返回空对象，不是 undefined；空对象同样是「未写过」。
   const raw = JSON.stringify({ globalHistory: true })
   assert.deepEqual(planLegacyMigration({}, raw), [
-    { op: 'set', path: ['rightClickPaste'], value: true },
     { op: 'set', path: ['historyEnabled'], value: true },
     { op: 'set', path: ['doubleEsc'], value: true },
     { op: 'set', path: ['maxHistoryItems'], value: 100 },
@@ -193,7 +191,7 @@ test('treats an empty user layer as never written', () => {
 
 test('does not migrate when any field is user-overridden', () => {
   const raw = JSON.stringify({ globalHistory: true })
-  assert.equal(planLegacyMigration({ rightClickPaste: true }, raw), undefined)
+  assert.equal(planLegacyMigration({ historyEnabled: false }, raw), undefined)
 })
 
 test('refuses to migrate unparsable or non-object legacy payloads', () => {
@@ -204,7 +202,7 @@ test('refuses to migrate unparsable or non-object legacy payloads', () => {
 
 test('prefsEqual compares every field', () => {
   const a: PluginPrefs = {
-    rightClickPaste: true, historyEnabled: true, doubleEsc: true,
+    historyEnabled: true, doubleEsc: true,
     maxHistoryItems: 100, relativeTime: true, fuzzyMatch: true, historyScope: 'workspace', globalHistory: false,
     ignoreLeadingSpace: false,
   }
@@ -215,7 +213,6 @@ test('prefsEqual compares every field', () => {
 
 test('analyzeConfigHealth reports healthy for a complete valid config', () => {
   const health = analyzeConfigHealth({
-    rightClickPaste: true,
     historyEnabled: true,
     doubleEsc: true,
     maxHistoryItems: 100,
@@ -234,8 +231,8 @@ test('analyzeConfigHealth reports healthy for a complete valid config', () => {
 
 test('analyzeConfigHealth detects missing keys and marks degraded', () => {
   const health = analyzeConfigHealth({
-    rightClickPaste: true,
-    // 缺少其余 8 个字段
+    historyEnabled: true,
+    // 缺少其余 7 个字段
   })
   assert.equal(health.status, 'degraded')
   assert.equal(health.isComplete, false)
@@ -262,40 +259,41 @@ test('extractValidConfig salvages valid fields while healing corrupted or missin
     rightClickPaste: false,
     historyEnabled: 'yes-please', // 类型错误，应被修复为默认值 true
     maxHistoryItems: '500', // 字符串数字会被宿主拒绝：按统一口径回退默认值
-    // 缺少 doubleEsc, relativeTime, fuzzyMatch, globalHistory, ignoreLeadingSpace
+    doubleEsc: false, // 有效值，应被保留
+    // 缺少 relativeTime, fuzzyMatch, historyScope, globalHistory, ignoreLeadingSpace
     obsoleteGhostKey: 12345, // 脏键，应被自动过滤不进入 prefs
   }
 
   const result = extractValidConfig(corrupted)
   assert.equal('copyMode' in result.prefs, false)
-  assert.equal(result.prefs.rightClickPaste, false)
+  assert.equal('rightClickPaste' in result.prefs, false)
   assert.equal(result.prefs.historyEnabled, true) // 默认值回退
   assert.equal(result.prefs.maxHistoryItems, DEFAULT_PREFS.maxHistoryItems) // 不再静默夹取
-  assert.equal(result.prefs.doubleEsc, true) // 默认值补齐
+  assert.equal(result.prefs.doubleEsc, false) // 有效值保留
   assert.equal(result.prefs.ignoreLeadingSpace, false) // 默认值补齐
   assert.equal('obsoleteGhostKey' in result.prefs, false) // 脏键被安全清洗
   assert.equal(result.salvagedCount, 1)
   assert.equal(result.repairs.length > 0, true)
 })
 
-test('generateHealingOps 只产出 9 条 set，不产出 unset', () => {
-  const cleanPrefs: PluginPrefs = { ...DEFAULT_PREFS, rightClickPaste: false }
+test('generateHealingOps 只产出 8 条 set，不产出 unset', () => {
+  const cleanPrefs: PluginPrefs = { ...DEFAULT_PREFS, doubleEsc: false }
   const ops = generateHealingOps(cleanPrefs)
 
   // 宿主投影过的 user 层只含 schema 字段；对非 schema 键发 unset 会被
   // 宿主以 not volatile 拒绝，整批自愈反而失败。
-  assert.equal(ops.length, 9)
+  assert.equal(ops.length, 8)
   assert.equal(ops.every(op => op.op === 'set'), true)
-  const pasteOp = ops.find(op => op.path[0] === 'rightClickPaste')
-  assert.equal(pasteOp?.op === 'set' ? pasteOp.value : undefined, false)
+  const doubleEscOp = ops.find(op => op.path[0] === 'doubleEsc')
+  assert.equal(doubleEscOp?.op === 'set' ? doubleEscOp.value : undefined, false)
 })
 
 test('userOverrideUnsetOps 只 unset user 层真实存在的标准字段', () => {
   // 值等于默认值也算显式覆盖：按「存在性」而不是「差异」生成。
   assert.deepEqual(userOverrideUnsetOps({
-    maxHistoryItems: 100, rightClickPaste: true, copyMode: 'toolbar', tocVisible: true,
+    maxHistoryItems: 100, historyEnabled: true, rightClickPaste: true, copyMode: 'toolbar', tocVisible: true,
   }), [
-    { op: 'unset', path: ['rightClickPaste'] },
+    { op: 'unset', path: ['historyEnabled'] },
     { op: 'unset', path: ['maxHistoryItems'] },
   ])
   assert.deepEqual(userOverrideUnsetOps({}), [])
@@ -310,10 +308,10 @@ test('safeParseAndExtract handles invalid JSON gracefully', () => {
 })
 
 test('safeParseAndExtract extracts and diagnoses valid JSON', () => {
-  const json = JSON.stringify({ rightClickPaste: false })
+  const json = JSON.stringify({ doubleEsc: false })
   const res = safeParseAndExtract(json)
   assert.equal(res.success, true)
-  assert.equal(res.result.prefs.rightClickPaste, false)
+  assert.equal(res.result.prefs.doubleEsc, false)
   assert.equal('copyMode' in res.result.prefs, false)
   assert.equal(res.health.status, 'degraded') // 缺少其它字段
 })

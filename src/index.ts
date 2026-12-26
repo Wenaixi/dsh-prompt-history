@@ -16,8 +16,6 @@ import z from '@deepseek-ai/schemastery'
 
 /** 插件的用户配置，字段名与浏览器半侧的 PluginPrefs 一一对应。 */
 export interface Config {
-  /** 输入框上右键是否直接粘贴。 */
-  rightClickPaste: boolean
   /** 上下键历史是否启用。 */
   historyEnabled: boolean
   /** 双击 Esc 是否启用（非空清空 / 空草稿开历史列表）。 */
@@ -44,7 +42,6 @@ export interface Config {
  * config 逐字段一致，否则 config-editor 会判定配置被更高层覆盖而拒绝写入。
  */
 export const Config = z.object({
-  rightClickPaste: z.boolean().default(true).volatile(),
   historyEnabled: z.boolean().default(true).volatile(),
   doubleEsc: z.boolean().default(true).volatile(),
   maxHistoryItems: z.natural().min(10).max(1000).default(100).volatile(),

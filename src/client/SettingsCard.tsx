@@ -1,7 +1,7 @@
 /**
  * 插件详情页的配置卡：自绘外壳 + 操作即写 + 配置自愈维护。
  *
- * 采用四大精细化功能分区（剪贴板联动、历史回溯、历史搜索、健康自愈维护）。
+ * 包含历史回溯、历史搜索两大分组与「高级设置」折叠区，以及健康自愈维护。
  * 保存语义为「写即生效」，且自带强力配置自愈重构引擎与容灾提取工具。
  */
 import React, { useEffect, useRef, useState } from 'react'
@@ -309,17 +309,6 @@ export function SettingsCardSlot(props: SettingsCardProps): React.JSX.Element | 
           checked={value.relativeTime}
           disabled={controlsDisabled}
           onChange={(next) => props.edit('relativeTime', next)}
-        />
-      </Group>
-
-      {/* 分组三：剪贴板 */}
-      <Group title={t('settings.group.clipboard')} hint={t('settings.group.clipboard.hint')}>
-        <ToggleRow
-          title={t('settings.row.paste')}
-          hint={t('settings.row.paste.hint')}
-          checked={value.rightClickPaste}
-          disabled={controlsDisabled}
-          onChange={(next) => props.edit('rightClickPaste', next)}
         />
       </Group>
 

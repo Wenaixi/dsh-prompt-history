@@ -5,7 +5,7 @@
  * 配置通路完全走官方组合，不自建任何 HTTP 端点：
  *   设置卡 -> ConfigForm(Host 表单) -> remote.settings -> 宿主 ctx.settings -> profile patch
  * configForms 是可选服务，用 ctx.inject 动态获取：宿主没有配置服务时静默降级，
- * 输入历史与右键粘贴照常工作，只是没有配置入口。
+ * 输入历史照常工作，只是没有配置入口。
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 // Type-only: SlotMap merges for the mounted slots plus the `configForms` service.

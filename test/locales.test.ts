@@ -104,15 +104,6 @@ test('每个字典键在 src 里都有调用点（没有消费者的旧键必须
   }
 })
 
-test('粘贴被拒的反馈在两种语言里都有文案', () => {
-  // 两种拒绝语义必须分开：pasteDenied = 剪贴板读不到；
-  // insertDenied = 读到了但宿主拒绝插入（草稿在异步读取期间被改动）。
-  for (const key of ['pill.pasteDenied', 'pill.insertDenied']) {
-    assert.ok(key in zh, `中文缺 ${key}`)
-    assert.ok(key in en, `英文缺 ${key}`)
-  }
-})
-
 test('双击 Esc 的说明写明历史列表只在有历史时打开', () => {
   // history-engine.ts 的空草稿分支是 `else if (this.history.length > 0)`：
   // 没有历史时连按 Esc 什么都不会发生，说明里不写前置条件会被当成快捷键坏了。

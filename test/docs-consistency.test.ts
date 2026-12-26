@@ -200,17 +200,6 @@ test('D7 双语 README 说明历史默认按会话键明文持久化，开启跨
     'README.zh.md 不得用「开启后…持久化」暗示默认不落盘；应说明开启后只改用共享全局键')
 })
 
-test('D8 双语 README 不宣称右键粘贴在回退路径也保留图片附件', () => {
-  // 回退路径是 navigator.clipboard.readText()，只拿得到文本；图片与 chip
-  // 只有原生 execCommand('paste') 成功时才保留（InputHistory.tsx 的 pasteInto）。
-  const en = read('README.md')
-  const zh = read('README.zh.md')
-  assert.equal(en.includes('preserving image attachments'), false,
-    'README.md 不得宣称右键粘贴与 Ctrl+V 一样保留图片附件')
-  assert.equal(zh.includes('图片附件与引用 chip 行为完全统一'), false,
-    'README.zh.md 不得宣称右键粘贴的图片附件与 chip 行为完全统一')
-})
-
 test('D9 双语 README 的目录树覆盖 src/client 的全部文件', () => {
   const files = fs.readdirSync(path.join(rootDir, 'src', 'client')).filter((f) => /\.tsx?$/.test(f))
   for (const file of ['README.md', 'README.zh.md']) {
@@ -280,7 +269,6 @@ test('D14 英文 README 配置表的设置名与 locales.ts 的 en 文案逐行�
     relativeTime: 'settings.row.relativeTime',
     fuzzyMatch: 'settings.row.fuzzy',
     historyScope: 'settings.row.scope',
-    rightClickPaste: 'settings.row.paste',
     ignoreLeadingSpace: 'settings.row.ignoreSpace',
   }
   const rows = read('README.md').split('\n')
@@ -298,7 +286,7 @@ test('D14 英文 README 配置表的设置名与 locales.ts 的 en 文案逐行�
     seen.add(key)
   }
   assert.deepEqual([...seen].sort(), Object.keys(titleKeyOf).sort(),
-    '配置表必须覆盖全部 8 个设置项')
+    '配置表必须覆盖全部 7 个设置项')
   assert.equal(read('README.md').includes('Cross-session history'), false,
     'README.md 不得把设置项称为 Cross-session history（界面叫 Cross-session memory）')
 })

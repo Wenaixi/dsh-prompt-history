@@ -183,18 +183,10 @@ test('客户端入口：inputTriggers 补丁的行内斜杠判定来自 claim-gu
     'index.ts 必须从 claim-guard 导入 hasInlineSlash，并作为第三个实参交给 installInputTriggerPatch')
 })
 
-test('InputHistory：右键粘贴的异步回调带卸载代次守卫，粘贴走宿主增量插入', () => {
+test('InputHistory：历史回填后的定位 rAF 带卸载代次守卫，右键粘贴监听已删除', () => {
   const source = readLf('src/client/InputHistory.tsx')
-  // 剪贴板 Promise 回调首行判存活与实时上下文，避免写到别的会话草稿。
-  assert.match(source, /\(text\) => \{\s*if \(!alive \|\| liveRef\.current === null\) return/,
-    '剪贴板回调必须先判 alive 与 liveRef')
-  // 粘贴改用宿主的 captureInsertion + insertText：整段 setDraft 会抹掉内联引用芯片。
-  // 判定逻辑已下沉到 paste.ts（.tsx 无法在纯 Node 测试里导入），回调只负责委托。
-  const paste = readLf('src/client/paste.ts')
-  assert.match(source, /pasteTextInto\(text, live\.inputActions\)/, '粘贴回调必须委托给 paste.ts')
-  assert.match(paste, /const span = actions\.captureInsertion\(\)/, '粘贴必须先捕获带版本的选区')
-  assert.match(paste, /actions\.insertText\(text, span\)/, '粘贴必须走宿主增量插入')
-  assert.match(source, /alive = false/, 'cleanup 必须把 alive 置 false')
+  assert.doesNotMatch(source, /useRightClickPaste|pasteTextInto|navigator\.clipboard|contextmenu/,
+    '右键粘贴与剪贴板监听必须已删除')
   // 组件顶层：卸载后置 false，并取消 set-draft 后的定位 rAF。
   assert.match(source, /const aliveRef = useRef\(true\)/, '组件顶层必须有 aliveRef')
   assert.match(source, /aliveRef\.current = false/, '卸载时必须把 aliveRef 置 false')
@@ -206,12 +198,10 @@ test('InputHistory：右键粘贴的异步回调带卸载代次守卫，粘贴�
   assert.match(source, /cancelAnimationFrame\(caretRafRef\.current\)/, '卸载必须取消定位 rAF')
 })
 
-test('InputHistory：document 级监听只处理本实例卡片的事件，浮层绑定实例 anchor', () => {
+test('InputHistory：document 级键盘监听只处理本实例卡片的事件，浮层绑定实例 anchor', () => {
   const source = readLf('src/client/InputHistory.tsx')
-  // 键盘与右键两条 document 级监听都必须先解析「事件发生在哪张卡片」，
-  // 再和本实例自己的卡片比对；多会话并存时否则会跨会话记录/改写草稿。
-  // 按真实监听器边界切分后逐段断言：两处守卫都挪进同一个监听器时，
-  // 全文计数仍是 2，但右键那段会立刻变红。
+  // 键盘 document 级监听必须先解析「事件发生在哪张卡片」，再和本实例自己的
+  // 卡片比对；多会话并存时否则会跨会话记录/改写草稿。
   const keydown = braceBlockAfter(
     functionRegion(source, 'usePromptHistoryHotkeys'),
     'const onKeyDown = (e: KeyboardEvent): void => {',
@@ -219,17 +209,6 @@ test('InputHistory：document 级监听只处理本实例卡片的事件，浮�
   assert.match(keydown, /const card = composerCardOf\(target\)/, '键盘监听必须解析事件所属卡片')
   assert.match(keydown, /card !== getOwnCard\(\)/, '键盘监听必须与自己的卡片比对')
   assert.match(keydown, /const host = editorHost\(card\)/, '视觉行首末行判定必须使用事件所属卡片')
-
-  const contextMenu = braceBlockAfter(
-    functionRegion(source, 'useRightClickPaste'),
-    'const onContextMenu = (e: MouseEvent): void => {',
-  )
-  assert.match(contextMenu, /const card = composerCardOf\(target\)/, '右键监听必须解析事件所属卡片')
-  assert.match(contextMenu, /card !== getOwnCard\(\)/, '右键监听必须与自己的卡片比对')
-  assert.match(contextMenu, /const host = editorHost\(card\)/, '右键粘贴落点必须使用事件所属卡片')
-
-  // 两条监听器必须是各自的独立闭包，不得共用一个。
-  assert.notEqual(keydown, contextMenu, '键盘与右键必须是两个独立监听器')
   // 历史回填后的光标定位与浮层仍绑定本实例卡片。
   assert.match(source, /const host = editorHost\(getOwnCard\(\)\)/,
     '历史回填后的光标定位必须使用本实例卡片')
@@ -266,16 +245,11 @@ test('SettingsCard：自愈提示定时器被保存、连续成功只留最后�
     '定时器回调必须先置空再清提示，避免清掉更新的提示')
 })
 
-test('InputHistory：右键粘贴走增量插入，不用整段 setDraft 抹掉内联引用芯片', () => {
+test('InputHistory：LiveInputActions 只保留 setDraft，只有历史回填的 applyAction 改写草稿', () => {
   const source = read('src/client/InputHistory.tsx')
-  const paste = read('src/client/paste.ts')
-  // 实时上下文的类型面必须声明宿主两个增量动作（引用功能已删除）。
-  assert.match(source, /captureInsertion: \(\) =>/, '必须声明 captureInsertion')
-  assert.match(source, /insertText: \(/, '必须声明 insertText')
-  // 粘贴分支走 captureInsertion + insertText（实现下沉在 paste.ts）。
-  assert.match(source, /pasteTextInto\(text, live\.inputActions\)/, '粘贴必须委托给 paste.ts')
-  assert.match(paste, /const span = actions\.captureInsertion\(\)/)
-  assert.match(paste, /actions\.insertText\(text, span\)/)
+  assert.match(source,
+    /export interface LiveInputActions \{\n\s*setDraft: \(text: string\) => void\n\}/,
+    '右键粘贴删除后 LiveInputActions 只保留 setDraft')
   // 整段回写只允许出现在历史回填的 applyAction 里：先切片再计数，
   // 否则同一处被复制到别的回调时总数仍是 1 之外的形态难以察觉。
   const applyAt = source.indexOf('const applyAction = useCallback(')
@@ -285,19 +259,6 @@ test('InputHistory：右键粘贴走增量插入，不用整段 setDraft 抹掉�
     '历史回填的整段回写必须在 applyAction 内恰好一处')
   assert.equal((source.match(/inputActions\.setDraft\(/g) ?? []).length, 1,
     '除历史回填外不得再整段回写草稿')
-})
-
-test('InputHistory：剪贴板读取被拒与宿主拒绝插入分别给可见提示，execCommand 失败被捕获', () => {
-  const source = readLf('src/client/InputHistory.tsx')
-  const paste = readLf('src/client/paste.ts')
-  // 读剪贴板本身被拒（非安全上下文 / 用户未授权）→ pasteDenied，提示改用 Ctrl+V。
-  assert.match(source, /flashCopied\(null, T\('pill\.pasteDenied'\), true\)/,
-    '剪贴板读取被拒必须提示用户改用 Ctrl+V（错误提示用 assertive），而不是静默吞掉')
-  // 读到了但宿主拒绝插入（草稿在异步读取期间被改动）→ insertDenied，提示位置失效。
-  assert.match(paste, /flashCopied\(null, T\('pill\.insertDenied'\), true\)/,
-    '宿主拒绝插入必须提示粘贴位置已变化（错误提示用 assertive）')
-  assert.match(source, /try \{\n\s*nativePaste = document\.execCommand\('paste'\)\n\s*\} catch \{\n\s*nativePaste = false\n\s*\}/,
-    'execCommand 在网页里通常直接抛错，必须包 try/catch')
 })
 
 test('InputHistory：Enter 不在宿主裁决前入库，提交由相位跃迁统一记录且只认本会话草稿', () => {
@@ -399,8 +360,8 @@ test('InputHistory：removed 只暂停吸收与巡检，不清理历史；翻回
 
 test('InputHistory：卸载只销毁本实例浮层，插件入口卸载时清理瞬时反馈', () => {
   const input = readLf('src/client/InputHistory.tsx')
-  assert.doesNotMatch(input, /useSelectionCopyToolbar|retainFeedback|releaseFeedback/,
-    '选区与共享工具栏持有机制必须已删除')
+  assert.doesNotMatch(input, /useSelectionCopyToolbar|useRightClickPaste|pasteTextInto|retainFeedback|releaseFeedback/,
+    '选区、右键粘贴与共享工具栏持有机制必须已删除')
   assert.match(input, /useEffect\(\(\) => \(\) => \{\n\s*overlay\.destroy\(\)\n\s*\}, \[overlay\]\)/,
     '组件卸载必须只销毁本实例的浮层控制器')
 
@@ -408,29 +369,6 @@ test('InputHistory：卸载只销毁本实例浮层，插件入口卸载时清�
   assert.match(entry,
     /ctx\.effect\(\(\) => \(\) => \{ disposeFeedback\(\) \}, 'dsh-prompt-history: transient feedback'\)/,
     '插件入口卸载 effect 必须清理瞬时提示 pill')
-})
-
-test('InputHistory：剪贴板 API 缺失时先判能力再读，无粘贴手段时放行原生菜单', () => {
-  const source = readLf('src/client/InputHistory.tsx')
-  // 非安全上下文里 navigator.clipboard 是 undefined：裸读 .readText
-  // 会同步抛 TypeError，拒绝提示永远跑不到。
-  // 守卫之后的直接调用是合法的；关键是任何直接调用都必须发生在能力判定之后。
-  // 守卫可以是 `!== 'function'` 早退，也可以是 `=== 'function'` 正向判定。
-  const guard = source.search(/typeof navigator\.clipboard\?\.readText (?:===|!==) 'function'/)
-  const bare = source.indexOf('navigator.clipboard.readText(')
-  assert.ok(guard >= 0, '调用 readText 前必须判它是否存在')
-  assert.ok(bare > guard, 'readText 只能在能力判定之后直接调用')
-
-  // 无任何粘贴手段时不得接管右键：先确认 pasteInto 已接管，再 preventDefault。
-  const contextMenuStart = source.indexOf('const onContextMenu')
-  const contextMenuEnd = source.indexOf("document.addEventListener('contextmenu'", contextMenuStart)
-  assert.ok(contextMenuStart >= 0 && contextMenuEnd > contextMenuStart, '必须能找到右键监听器')
-  const contextMenu = source.slice(contextMenuStart, contextMenuEnd)
-  assert.match(contextMenu, /if \(!pasteInto\(host\)\) return/,
-    '既无 execCommand paste 也无 clipboard.readText 时必须放行原生菜单')
-  const pasteAt = contextMenu.indexOf('pasteInto(host)')
-  const preventAt = contextMenu.indexOf('e.preventDefault()')
-  assert.ok(pasteAt >= 0 && preventAt > pasteAt, 'preventDefault 必须在确认接管之后')
 })
 
 test('SettingsCard：view 早退在全部 hooks 之后，同一实例切换 view 不改变 hooks 数量', () => {
@@ -462,7 +400,7 @@ test('SettingsCard：view 早退在全部 hooks 之后，同一实例切换 view
 test('InputHistory：applyAction 的 set-draft 分支统一判 removed / BUSY_PHASES，丢弃时收起浮层', () => {
   const source = readLf('src/client/InputHistory.tsx')
   // 浮层的鼠标采纳/取消也走 applyAction：发送中写 setDraft 会改写正在发送
-  // 的文档，随后被 commit-draft 清掉。键盘与右键路径早已判 BUSY_PHASES，
+  // 的文档，随后被 commit-draft 清掉。键盘路径早已判 BUSY_PHASES，
   // 这里必须补齐最后一条入口。纯 Node 无法导入 .tsx，沿用本文件源码级约定。
   const applyAt = source.indexOf('const applyAction = useCallback(')
   assert.ok(applyAt >= 0, '必须能找到 applyAction')
