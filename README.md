@@ -19,7 +19,7 @@ DeepSeek Harness (DSH) Web GUI input composer enhancement plugin. Accurately rec
 
 ## Installation
 
-Requires the DSH runtime (`npm i -g @deepseek-ai/dsh`). Node and pnpm floors are specified in the badges above. The examples below use the `web` profile; substitute your own profile name.
+Requires the DSH runtime (`npm i -g @deepseek-ai/dsh`). This release supports the DSH 0.4 line only (`engines.dsh: >=0.4.0-alpha.1 <=0.4.99`, including alpha, rc and stable releases from 0.4.0-alpha.1 through 0.4.99); the 0.3 line is no longer supported. Node and pnpm floors are specified in the badges above. The examples below use the `web` profile; substitute your own profile name.
 
 ```bash
 # A — npm channel (recommended, installs latest release)

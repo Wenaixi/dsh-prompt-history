@@ -19,7 +19,7 @@ DeepSeek Harness (DSH) Web GUI 输入框交互增强插件。完整复刻 Claude
 
 ## 安装
 
-需要 DSH 运行时（`npm i -g @deepseek-ai/dsh`），Node 与 pnpm 的版本要求见上方徽章。下面以 `web` profile 为例，换成你自己的 profile 名字即可。
+需要 DSH 运行时（`npm i -g @deepseek-ai/dsh`）。本版本仅支持 DSH 0.4 线（`engines.dsh: >=0.4.0-alpha.1 <=0.4.99`，从 0.4.0-alpha.1 到 0.4.99 的 alpha、rc 与正式版均受支持），0.3 线不再支持。Node 与 pnpm 的版本要求见上方徽章。下面以 `web` profile 为例，换成你自己的 profile 名字即可。
 
 ```bash
 # A — npm 官方源安装（推荐，自动获取最新版）

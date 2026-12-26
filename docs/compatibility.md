@@ -1,5 +1,10 @@
 # 宿主版本兼容性（Compatibility）
 
+## 兼容范围
+
+- 当前仅支持 DSH 0.4 线：`package.json` 的 `engines.dsh` 声明为 `>=0.4.0-alpha.1 <=0.4.99`，宿主以 `semver.satisfies(runtimeVersion, range, { includePrerelease: true })` 判定。
+- 0.3 线（含 0.3.0-rc.4 等预发布版）已不再支持；0.5.0 及以上不在本版本承诺范围内。
+
 ## 一、本插件依赖的宿主契约
 
 | 契约 | 由谁提供 | 用途 | 风险 |
