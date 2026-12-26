@@ -22,22 +22,6 @@ export function composerCardOf(target: EventTarget | null): Element | null {
 }
 
 /**
- * 选区是否归属于给定的 composer 卡片。
- *
- * 划词工具栏是模块级单例：同一页面的每个 InputHistory 实例都会收到
- * selectionchange，最后挂载的实例会覆盖 onQuote。只有选区所属卡片的实例
- * 才允许安装引用回调，否则 A 会话的选区会被写进 B 会话的输入框。
- *
- * Range 的公共祖先可能是文本节点，先归到最近的元素再沿 DOM 向上找卡片。
- */
-export function ownsRange(range: Range | null, card: Element | null): boolean {
-  if (range === null || card === null) return false
-  const node = range.commonAncestorContainer
-  const element = node instanceof Element ? node : node.parentElement
-  return composerCardOf(element) === card
-}
-
-/**
  * The composer editor host (Lexical contenteditable), if any.
  * @param card - composer card to search; undefined = whole document, null = no card (returns null).
  */

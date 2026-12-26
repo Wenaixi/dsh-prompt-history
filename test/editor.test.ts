@@ -216,7 +216,7 @@ function editableDocument(
 }
 
 // 引入待测模块
-const { isCaretOnFirstLine, isCaretOnLastLine, editorText, editorSelectionOffsets, composerCardOf, editorHost, editorFocused, setEditorCaret, ownsRange, isEditorTarget, editorSelectedText, focusEditor } = await import('../src/client/editor.ts')
+const { isCaretOnFirstLine, isCaretOnLastLine, editorText, editorSelectionOffsets, composerCardOf, editorHost, editorFocused, setEditorCaret, isEditorTarget, editorSelectedText, focusEditor } = await import('../src/client/editor.ts')
 
 test('withFakeDom：作用域结束即还原被改写的全局，不泄漏给后续用例', () => {
   const elementBefore = Object.getOwnPropertyDescriptor(globalThis, 'Element')
@@ -537,37 +537,6 @@ test('editorHost/editorFocused：显式 null 不回落全局首卡', () => {
     assert.equal(editorFocused(null), false, '没有归属卡片时不得把焦点判到全局第一张卡片')
     assert.equal(editorHost(), ed1, '不传参仍保持全局首卡查找')
     assert.equal(editorHost(card2 as unknown as Element), ed2)
-  })
-})
-
-test('多卡片并存：Range 归属只认选区所在卡片，别的实例不得插入引用', () => {
-  const cardA = new FakeElement()
-  cardA.selector = '[data-composer-card]'
-  const cardB = new FakeElement()
-  cardB.selector = '[data-composer-card]'
-  // A 卡片内部结构：cardA > p > 文本节点，Range 的公共祖先落在文本节点上。
-  const paragraph = new FakeElement()
-  const textNode = new FakeNode()
-  cardA.appendChild(paragraph)
-  paragraph.appendChild(textNode)
-  const rangeInA = { commonAncestorContainer: textNode } as unknown as Range
-
-  withFakeDom(domGlobals(), () => {
-    // 这就是「两个卡片实例、A 内选区」的路由判定：A 允许插入引用，B 必须被拒。
-    // 去掉 ownsRange 里的卡片比较（例如只判 card !== null）后，B 的断言会变红。
-    const elA = cardA as unknown as Element
-    const elB = cardB as unknown as Element
-    assert.equal(ownsRange(rangeInA, elA), true, 'A 卡片内的选区必须归 A')
-    assert.equal(ownsRange(rangeInA, elB), false,
-      'B 实例绝不能对 A 的选区动手，否则「引用」会写进 B 会话的输入框')
-
-    // 选区在卡片外（正文区）或实例没有卡片时，都不归属任何输入框实例。
-    const outside = new FakeNode()
-    const rangeOutside = { commonAncestorContainer: outside } as unknown as Range
-    assert.equal(ownsRange(rangeOutside, elA), false, '卡片外的选区不得归 A')
-    assert.equal(ownsRange(rangeOutside, elB), false, '卡片外的选区不得归 B')
-    assert.equal(ownsRange(null, elA), false, '没有选区时不得归属')
-    assert.equal(ownsRange(rangeInA, null), false, '实例没有卡片时不得动手')
   })
 })
 

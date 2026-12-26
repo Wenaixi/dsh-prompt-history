@@ -237,32 +237,6 @@ test('InputHistory：document 级监听只处理本实例卡片的事件，浮�
     '浮层必须绑定本实例卡片')
 })
 
-test('InputHistory：划词工具栏按实例卡片归属，引用点击时二次校验，不跨会话写入', () => {
-  const source = readLf('src/client/InputHistory.tsx')
-  const start = source.indexOf('function useSelectionCopyToolbar')
-  const end = source.indexOf('function useRightClickPaste')
-  assert.ok(start >= 0 && end > start, '必须能找到划词工具栏 hook')
-  const hook = source.slice(start, end)
-
-  // hook 必须拿到「我是哪张卡片」的能力，并在卡片变化时重挂监听。
-  assert.match(hook, /getOwnCard: \(\) => Element \| null/, 'hook 必须接收 getOwnCard')
-  assert.match(hook, /\}, \[liveRef, getOwnCard\]\)/, '依赖数组必须包含 getOwnCard')
-
-  // 弹工具栏之前必须判选区归属：工具栏是模块级单例，最后挂载的实例会覆盖 onQuote。
-  const showAt = hook.indexOf('showSelectionToolbar(')
-  const gateAt = hook.indexOf('ownsRange(')
-  assert.ok(gateAt >= 0 && gateAt < showAt, 'showSelectionToolbar 之前必须做归属判定')
-
-  // 点击「引用」时选区可能已在这 150ms 内移走：插入前必须再判一次。
-  const insertAt = hook.indexOf('copyText(text, true)')
-  const recheckAt = hook.lastIndexOf('ownsRange(', insertAt)
-  assert.ok(recheckAt > gateAt && recheckAt < insertAt, '引用插入前必须二次校验归属')
-
-  // 调用点必须传入实例卡片解析器，否则 hook 内只能回落到全局第一张卡片。
-  assert.match(source, /useSelectionCopyToolbar\(liveRef, getOwnCard\)/,
-    '调用点必须传入 getOwnCard')
-})
-
 test('InputHistory：Chat 快照类型只在本地声明，不合并进宿主公开接口', () => {
   const source = read('src/client/InputHistory.tsx')
   assert.doesNotMatch(source, /declare module ['"]@deepseek-ai/,
@@ -292,18 +266,12 @@ test('SettingsCard：自愈提示定时器被保存、连续成功只留最后�
     '定时器回调必须先置空再清提示，避免清掉更新的提示')
 })
 
-test('InputHistory：引用与右键粘贴走增量插入，不用整段 setDraft 抹掉内联引用芯片', () => {
+test('InputHistory：右键粘贴走增量插入，不用整段 setDraft 抹掉内联引用芯片', () => {
   const source = read('src/client/InputHistory.tsx')
   const paste = read('src/client/paste.ts')
-  // 实时上下文的类型面必须声明宿主三个增量动作。
-  assert.match(source, /insertQuote: \(text: string\) => boolean/, '必须声明 insertQuote')
+  // 实时上下文的类型面必须声明宿主两个增量动作（引用功能已删除）。
   assert.match(source, /captureInsertion: \(\) =>/, '必须声明 captureInsertion')
   assert.match(source, /insertText: \(/, '必须声明 insertText')
-  // 引用分支走 insertQuote，结果交给 feedback 的统一出口（成功/失败文案在那里选择）。
-  assert.match(source, /flashQuoteResult\(live\.inputActions\.insertQuote\(text\)\)/,
-    '引用必须走宿主的原子 quote 插入')
-  assert.match(read('src/client/feedback.ts'), /if \(inserted\) flashCopied\(null, T\('pill\.quoted'\)\)/,
-    '引用成功必须提示已引用')
   // 粘贴分支走 captureInsertion + insertText（实现下沉在 paste.ts）。
   assert.match(source, /pasteTextInto\(text, live\.inputActions\)/, '粘贴必须委托给 paste.ts')
   assert.match(paste, /const span = actions\.captureInsertion\(\)/)
@@ -429,54 +397,29 @@ test('InputHistory：removed 只暂停吸收与巡检，不清理历史；翻回
     '1500ms 巡检 effect 必须受 removed 守卫')
 })
 
-test('InputHistory：feedback 共享单例按引用计数释放，插件级 effect 兜底', () => {
+test('InputHistory：卸载只销毁本实例浮层，插件入口卸载时清理瞬时反馈', () => {
   const input = readLf('src/client/InputHistory.tsx')
-  // 挂载持有、卸载释放；不得再无条件销毁共享单例。
-  assert.match(input, /retainFeedback\(\)/, '挂载 effect 必须持有共享单例')
-  assert.match(input, /releaseFeedback\(\)/, '卸载 effect 必须释放共享单例')
-  assert.doesNotMatch(input, /disposeFeedback/, '组件不得再无条件销毁共享单例')
+  assert.doesNotMatch(input, /useSelectionCopyToolbar|retainFeedback|releaseFeedback/,
+    '选区与共享工具栏持有机制必须已删除')
+  assert.match(input, /useEffect\(\(\) => \(\) => \{\n\s*overlay\.destroy\(\)\n\s*\}, \[overlay\]\)/,
+    '组件卸载必须只销毁本实例的浮层控制器')
 
-  // 划词工具栏 hook 的 cleanup 不得隐藏共享工具栏：多实例并存时会拆掉别人的。
-  const hookStart = input.indexOf('function useSelectionCopyToolbar')
-  const hookEnd = input.indexOf('function useRightClickPaste')
-  assert.ok(hookStart >= 0 && hookEnd > hookStart, '必须能找到划词工具栏 hook')
-  const hook = input.slice(hookStart, hookEnd)
-  const cleanupAt = hook.lastIndexOf('return () => {')
-  assert.ok(cleanupAt >= 0, 'hook 必须有 cleanup')
-  // 剥掉行注释再断言：解释文字里提到 hideSelectionToolbar() 不算调用。
-  const cleanup = hook.slice(cleanupAt).replace(/\/\/[^\n]*/g, '')
-  // 无参 hide 是全局收起，会拆掉别的实例正在用的工具栏；带归属令牌只拆自己那份。
-  assert.doesNotMatch(cleanup, /hideSelectionToolbar\(\)/,
-    'cleanup 不得无条件隐藏共享工具栏')
-  assert.match(cleanup, /hideSelectionToolbar\(owner\)/,
-    'cleanup 只能按归属令牌拆自己显示的工具栏')
-  // 归属令牌必须是每次挂载新建的局部对象，并在显示工具栏时传入。
-  assert.match(hook, /const owner: object = \{\}/, '每次挂载必须创建独立的归属令牌')
-  assert.match(hook, /showSelectionToolbar\([\s\S]*?\n\s*owner,\n\s*\)/,
-    '显示工具栏必须带上归属令牌')
-
-  // 插件入口持有一份，并在最终卸载时释放。
   const entry = readLf('src/client/index.ts')
   assert.match(entry,
-    /ctx\.effect\(\(\) => \{\n\s*retainFeedback\(\)\n\s*return \(\) => \{ releaseFeedback\(\) \}/,
-    '插件级 effect 必须持有并在最终卸载时释放')
+    /ctx\.effect\(\(\) => \(\) => \{ disposeFeedback\(\) \}, 'dsh-prompt-history: transient feedback'\)/,
+    '插件入口卸载 effect 必须清理瞬时提示 pill')
 })
 
-test('InputHistory：剪贴板 API 缺失时先判能力再读，execCommand 失败不谎报成功', () => {
+test('InputHistory：剪贴板 API 缺失时先判能力再读，无粘贴手段时放行原生菜单', () => {
   const source = readLf('src/client/InputHistory.tsx')
-  // 非安全上下文里 navigator.clipboard 是 undefined：裸读 .writeText/.readText
-  // 会同步抛 TypeError，execCommand 回退与拒绝提示永远跑不到。
+  // 非安全上下文里 navigator.clipboard 是 undefined：裸读 .readText
+  // 会同步抛 TypeError，拒绝提示永远跑不到。
   // 守卫之后的直接调用是合法的；关键是任何直接调用都必须发生在能力判定之后。
-  for (const method of ['writeText', 'readText']) {
-    // 守卫可以是 `!== 'function'` 早退，也可以是 `=== 'function'` 正向判定。
-    const guard = source.search(new RegExp(`typeof navigator\\.clipboard\\?\\.${method} (?:===|!==) 'function'`))
-    const bare = source.indexOf(`navigator.clipboard.${method}(`)
-    assert.ok(guard >= 0, `调用 ${method} 前必须判它是否存在`)
-    assert.ok(bare > guard, `${method} 只能在能力判定之后直接调用`)
-  }
-  // execCommand 失败时返回 false 而不抛错：必须检查返回值再提示。
-  assert.match(source, /const ok = document\.execCommand\('copy'\)\n\s*if \(ok\) flashCopied/,
-    '复制回退必须只在 execCommand 返回 true 时提示成功')
+  // 守卫可以是 `!== 'function'` 早退，也可以是 `=== 'function'` 正向判定。
+  const guard = source.search(/typeof navigator\.clipboard\?\.readText (?:===|!==) 'function'/)
+  const bare = source.indexOf('navigator.clipboard.readText(')
+  assert.ok(guard >= 0, '调用 readText 前必须判它是否存在')
+  assert.ok(bare > guard, 'readText 只能在能力判定之后直接调用')
 
   // 无任何粘贴手段时不得接管右键：先确认 pasteInto 已接管，再 preventDefault。
   const contextMenuStart = source.indexOf('const onContextMenu')
@@ -516,90 +459,6 @@ test('SettingsCard：view 早退在全部 hooks 之后，同一实例切换 view
   )
 })
 
-test('InputHistory：auto 复制按事件身份仲裁，toolbar 模式按实例归属且先 hide 后计时', () => {
-  const source = readLf('src/client/InputHistory.tsx')
-  // 同一 selectionchange 事件对象会分发给每个实例：
-  // auto 模式处理全局选区，必须按身份仲裁，否则同一选区被复制 N 次；
-  // toolbar 模式必须让每个实例都判定归属，否则先到的实例吞掉事件，
-  // 后挂载实例的选区永远不弹工具栏。
-  // 纯 Node 测试无法导入 .tsx（类型剥离不支持 JSX），按本文件既有约定守住修复点。
-  assert.match(source, /const handledSelectionEvents = new WeakSet<Event>\(\)/,
-    '必须有模块级的事件身份集合')
-  const hookStart = source.indexOf('function useSelectionCopyToolbar')
-  const hookEnd = source.indexOf('function useRightClickPaste')
-  assert.ok(hookStart >= 0 && hookEnd > hookStart, '必须能找到划词工具栏 hook')
-  const hook = source.slice(hookStart, hookEnd)
-  const changeStart = hook.indexOf('const onSelectionChange')
-  const changeEnd = hook.indexOf('const onKeyDown', changeStart)
-  assert.ok(changeStart >= 0 && changeEnd > changeStart, '必须能找到 selectionchange 监听器')
-  const listener = hook.slice(changeStart, changeEnd)
-  assert.match(listener, /const onSelectionChange = \(event: Event\): void => \{/,
-    '监听器必须接收事件对象')
-
-  // auto 分支独占事件身份仲裁。
-  const autoBlock = braceBlockAfter(listener, "if (mode === 'auto')")
-  assert.match(autoBlock, /handledSelectionEvents\.has\(event\)/, 'auto 分支必须先查事件身份')
-  assert.match(autoBlock, /handledSelectionEvents\.add\(event\)/, 'auto 分支必须登记事件身份')
-  assert.match(autoBlock, /timer = window\.setTimeout\(stabilize, 150\)/,
-    'auto 分支必须启动 150ms 稳定计时')
-  // 仲裁不得被挪到分支之前（那等于又对所有模式生效）。
-  const beforeAuto = listener.slice(0, listener.indexOf(autoBlock))
-  assert.doesNotMatch(beforeAuto, /handledSelectionEvents/,
-    'auto 分支之前不得使用事件身份仲裁')
-
-  // toolbar 路径不得再按事件身份互斥：那样第一个实例会吞掉事件。
-  const toolbarPart = listener.slice(listener.indexOf(autoBlock) + autoBlock.length)
-  assert.doesNotMatch(toolbarPart, /handledSelectionEvents/,
-    'toolbar 路径不得使用事件身份仲裁')
-  const gateAt = toolbarPart.indexOf('ownsRange(sel.getRangeAt(0), getOwnCard())')
-  const hideAt = toolbarPart.indexOf('hideSelectionToolbar(owner)')
-  const timerAt = toolbarPart.indexOf('timer = window.setTimeout(stabilize, 150)')
-  assert.ok(gateAt >= 0, 'toolbar 路径必须同步判定选区归属')
-  assert.ok(hideAt >= 0 && hideAt < timerAt,
-    '非本实例的选区必须先按令牌 hide 再返回，不得启动计时')
-  // 同一事件会送达每个实例：这里若用无参 hide，B 的事件会收起 A 的工具栏。
-  assert.doesNotMatch(toolbarPart, /hideSelectionToolbar\(\)/,
-    '非归属分支不得无条件收起共享工具栏')
-  assert.ok(timerAt > gateAt, '只有归属判定通过后才启动稳定计时')
-})
-
-test('InputHistory：非归属实例只按归属令牌收自己的工具栏，不收起别的会话的', () => {
-  const source = readLf('src/client/InputHistory.tsx')
-  // 纯 Node 无法导入 .tsx（类型剥离不支持 JSX），沿用本文件源码级约定。
-  const hookStart = source.indexOf('function useSelectionCopyToolbar')
-  const hookEnd = source.indexOf('function useRightClickPaste')
-  assert.ok(hookStart >= 0 && hookEnd > hookStart, '必须能找到划词工具栏 hook')
-  const hook = source.slice(hookStart, hookEnd)
-
-  // 路径一：selectionchange 的非归属分支（同步判定）。
-  const changeStart = hook.indexOf('const onSelectionChange')
-  const changeEnd = hook.indexOf('const onKeyDown', changeStart)
-  const listener = hook.slice(changeStart, changeEnd)
-  const listenerBranch = braceBlockAfter(listener,
-    'if (sel === null || sel.isCollapsed || sel.rangeCount === 0')
-  assert.match(listenerBranch, /hideSelectionToolbar\(owner\)/,
-    'selectionchange 的非归属分支必须带归属令牌')
-  assert.doesNotMatch(listenerBranch, /hideSelectionToolbar\(\)/,
-    'selectionchange 的非归属分支不得无条件收起')
-
-  // 路径二：150ms 稳定计时里的非归属分支（选区在计时期间移走）。
-  const stabilizeStart = hook.indexOf('const stabilize = ')
-  const stabilizeEnd = hook.indexOf('const onSelectionChange', stabilizeStart)
-  assert.ok(stabilizeStart >= 0 && stabilizeEnd > stabilizeStart, '必须能找到 stabilize')
-  const stabilize = hook.slice(stabilizeStart, stabilizeEnd)
-  const stabilizeBranch = braceBlockAfter(stabilize, 'if (!ownsRange(range, getOwnCard()))')
-  assert.match(stabilizeBranch, /hideSelectionToolbar\(owner\)/,
-    'stabilize 的非归属分支必须带归属令牌')
-  assert.doesNotMatch(stabilizeBranch, /hideSelectionToolbar\(\)/,
-    'stabilize 的非归属分支不得无条件收起')
-
-  // 全局收起路径（Escape / pointerdown / scroll / resize）保持无参。
-  assert.match(stabilize, /hideSelectionToolbar\(\)/,
-    '无选区等全局失效路径应保持无参收起')
-  assert.match(hook, /if \(e\.key === 'Escape'\) hideSelectionToolbar\(\)/,
-    'Escape 必须全局收起')
-})
-
 test('InputHistory：applyAction 的 set-draft 分支统一判 removed / BUSY_PHASES，丢弃时收起浮层', () => {
   const source = readLf('src/client/InputHistory.tsx')
   // 浮层的鼠标采纳/取消也走 applyAction：发送中写 setDraft 会改写正在发送
@@ -626,71 +485,6 @@ test('InputHistory：applyAction 的 set-draft 分支统一判 removed / BUSY_PH
   // 别的动作（如 hide-panel）不能被守卫连带吞掉。
   assert.match(applyAction, /else if \(action\.type === 'hide-panel'\) \{\n\s*overlay\.hide\(\)/,
     'hide-panel 等其它动作必须保留')
-})
-
-test('InputHistory：引用插入被宿主拒绝时给出错误级提示，且不复用粘贴失败文案', () => {
-  const source = readLf('src/client/InputHistory.tsx')
-  const feedback = readLf('src/client/feedback.ts')
-  // insertQuote 的契约是用 boolean 表达拒绝（只读、忙碌、版本过期）：
-  // 结果必须交给 feedback 统一提示，不能静默，也不能借用粘贴失败的文案。
-  assert.match(source, /flashQuoteResult\(live\.inputActions\.insertQuote\(text\)\)/,
-    'insertQuote 的结果必须交给 flashQuoteResult 提示')
-  assert.match(feedback, /flashCopied\(null, T\('pill\.quoteDenied'\), true\)/,
-    '引用失败必须提示引用失败（错误级）')
-  assert.doesNotMatch(source, /T\('pill\.insertDenied'\)/,
-    '引用路径不得复用「粘贴位置已变化」')
-})
-
-test('InputHistory：划词复制的异步回调带卸载代次守卫，卸载后不再写 DOM', () => {
-  const source = readLf('src/client/InputHistory.tsx')
-  const start = source.indexOf('function useSelectionCopyToolbar')
-  const end = source.indexOf('function useRightClickPaste')
-  assert.ok(start >= 0 && end > start, '必须能找到划词工具栏 hook')
-  const hook = source.slice(start, end)
-
-  // 与 useRightClickPaste 的 alive 同义：剪贴板 Promise 可能晚于卸载落定。
-  assert.match(hook, /let alive = true/, 'hook 必须有卸载代次守卫')
-  const cleanupAt = hook.lastIndexOf('return () => {')
-  assert.ok(cleanupAt >= 0, 'hook 必须有 cleanup')
-  const cleanup = hook.slice(cleanupAt).replace(/\/\/[^\n]*/g, '')
-  assert.match(cleanup, /alive = false/, 'cleanup 必须把 alive 置 false')
-
-  // 剪贴板 then 的成功回调：先判 alive 再写提示。
-  assert.match(hook, /\(\) => \{ if \(alive\) flashCopied\(null, T\('pill\.copied'\)\) \}/,
-    '剪贴板 then 回调必须先判 alive 再写提示')
-  // execCommand 回退同时充当异步拒绝处理器，同样先判 alive。
-  assert.match(hook, /const copyViaExecCommand = \(\): void => \{\n\s*if \(!alive\) return/,
-    'execCommand 回退必须先判 alive')
-  // 工具栏按钮回调（引用路径）在收起与插入之前先判 alive。
-  assert.match(hook, /\(\) => \{\n\s*if \(!alive\) return\n\s*hideSelectionToolbar\(\)/,
-    '工具栏按钮回调必须先判 alive')
-})
-
-test('InputHistory：resize 监听用无参包装，不把 Event 当归属令牌', () => {
-  const source = readLf('src/client/InputHistory.tsx')
-  const start = source.indexOf('function useSelectionCopyToolbar')
-  const end = source.indexOf('function useRightClickPaste')
-  assert.ok(start >= 0 && end > start, '必须能找到划词工具栏 hook')
-  const hook = source.slice(start, end)
-
-  // hideSelectionToolbar 的形参是 ownership 令牌：Event 与 barOwner 永不相等，
-  // 直接把函数交给 addEventListener 会让窗口缩放时工具栏永远收不起来。
-  assert.match(hook, /const onResize = \(\): void => \{ hideSelectionToolbar\(\) \}/,
-    'resize 必须经过无参包装')
-  assert.match(hook, /window\.addEventListener\('resize', onResize\)/, '注册必须使用包装')
-  assert.match(hook, /window\.removeEventListener\('resize', onResize\)/, '注销必须使用同一个包装')
-  assert.doesNotMatch(hook, /addEventListener\('resize', hideSelectionToolbar\)/,
-    '不得把 hideSelectionToolbar 直接当监听器')
-  assert.doesNotMatch(hook, /removeEventListener\('resize', hideSelectionToolbar\)/,
-    '注销也不得直接传 hideSelectionToolbar')
-})
-
-test('SettingsCard：预设选择器使用真实单选组，不再把自定义伪造成 tab', () => {
-  const source = readLf('src/client/SettingsCard.tsx')
-  assert.doesNotMatch(source, /value:\s*'custom'/, '不得再把自定义当作可选预设')
-  assert.doesNotMatch(source, /<SegmentedControl/, '预设不是 tab/panel 切换，改用 ChoiceRow 单选组')
-  assert.match(source, /<ChoiceRow[\s\S]{0,600}?options=\{PRESETS\.map/, '预设区必须渲染三个真实预设的单选组')
-  assert.doesNotMatch(source, /dsh-ph-preset-\$\{/)
 })
 
 test('InputHistory：偏好订阅更新引擎后按模式对齐并收起孤儿浮层', () => {

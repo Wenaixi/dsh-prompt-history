@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Terminal-style prompt history",
-    "description": "Claude Code-style prompt history, double-Esc picker, selection quote/copy & right-click paste. Zero third-party dependencies, works out of the box."
+    "description": "Claude Code-style prompt history, double-Esc picker & right-click paste. Zero third-party dependencies, works out of the box."
   }
 }

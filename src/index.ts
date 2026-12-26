@@ -16,8 +16,6 @@ import z from '@deepseek-ai/schemastery'
 
 /** 插件的用户配置，字段名与浏览器半侧的 PluginPrefs 一一对应。 */
 export interface Config {
-  /** 选中文本之后的复制行为：off / toolbar / auto。 */
-  copyMode: 'off' | 'toolbar' | 'auto'
   /** 输入框上右键是否直接粘贴。 */
   rightClickPaste: boolean
   /** 上下键历史是否启用。 */
@@ -46,7 +44,6 @@ export interface Config {
  * config 逐字段一致，否则 config-editor 会判定配置被更高层覆盖而拒绝写入。
  */
 export const Config = z.object({
-  copyMode: z.union(['off', 'toolbar', 'auto']).default('toolbar').volatile(),
   rightClickPaste: z.boolean().default(true).volatile(),
   historyEnabled: z.boolean().default(true).volatile(),
   doubleEsc: z.boolean().default(true).volatile(),

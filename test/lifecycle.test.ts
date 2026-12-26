@@ -11,15 +11,15 @@ import { T, setTranslator, clearTranslator } from '../src/client/i18n.ts'
  */
 
 test('S3-2 clearTranslator 让 T() 回落到 key 本身', () => {
-  setTranslator(((key: string) => (key === 'toolbar.copy' ? '复制' : key)) as never)
-  assert.equal(T('toolbar.copy'), '复制', '装入后必须命中词典')
+  setTranslator(((key: string) => (key === 'settings.reset' ? '恢复默认' : key)) as never)
+  assert.equal(T('settings.reset'), '恢复默认', '装入后必须命中词典')
 
   clearTranslator()
-  assert.equal(T('toolbar.copy'), 'toolbar.copy', '清掉后必须回落到 key，说明引用已释放')
+  assert.equal(T('settings.reset'), 'settings.reset', '清掉后必须回落到 key，说明引用已释放')
 })
 
 test('S3-2 重复 clearTranslator 幂等，不抛错', () => {
   clearTranslator()
   clearTranslator()
-  assert.equal(T('toolbar.quote'), 'toolbar.quote')
+  assert.equal(T('esc.again'), 'esc.again')
 })

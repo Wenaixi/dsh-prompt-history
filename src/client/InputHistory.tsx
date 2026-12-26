@@ -5,15 +5,13 @@
  *
  * 核心交互状态机已全部下沉至 PromptHistoryEngine（纯 TypeScript 深模块），
  * 浮层 DOM 渲染由 HistoryOverlayController 接管。本模块采用 Coordinator 模式，
- * 拆解为 3 个单一职责的正交 Hooks，消灭发散式变化坏味道。
+ * 拆解为 2 个单一职责的正交 Hooks，消灭发散式变化坏味道。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { getPrefs, subscribePrefsNow } from './prefs.ts'
-import {
-  flashCopied, flashQuoteResult, hideSelectionToolbar, releaseFeedback, retainFeedback, showSelectionToolbar,
-} from './feedback.ts'
+import { flashCopied } from './feedback.ts'
 import { pasteTextInto } from './paste.ts'
 import {
   HistoryOverlayController,
@@ -26,7 +24,7 @@ import { getWorkspaceSnapshot, subscribeWorkspaces, workspaceMembershipOf } from
 import { draftForSubmission, nextLastNonEmptyDraft, type LastNonEmptyDraft } from './draft-submission.ts'
 import {
   COMPOSER_CARD, composerCardOf, editorHost,
-  focusEditor, isCaretOnFirstLine, isCaretOnLastLine, isEditorTarget, ownsRange, setEditorCaret,
+  focusEditor, isCaretOnFirstLine, isCaretOnLastLine, isEditorTarget, setEditorCaret,
 } from './editor.ts'
 import {
   PromptHistoryEngine, type EngineAction, type SearchSnapshot,
@@ -74,11 +72,10 @@ interface ChatViewsLike {
  * 宿主 inputActions 的最小面：本插件只用这四个动作。
  *
  * 完整契约见 dsh-client-ui-conversation 的 input.d.ts。setDraft 是整段替换，
- * 会移除内联引用芯片；insertQuote / insertText 才是保留芯片的增量编辑。
+ * 会移除内联引用芯片；insertText 才是保留芯片的增量编辑。
  */
 export interface LiveInputActions {
   setDraft: (text: string) => void
-  insertQuote: (text: string) => boolean
   captureInsertion: () => { readonly start: number; readonly end: number; readonly draftRev: number }
   insertText: (
     text: string,
@@ -95,191 +92,7 @@ export interface LiveEditorContext {
 }
 
 /**
- * 同一次 selectionchange 事件会分发给页面上所有 InputHistory 实例。
- *
- * auto 复制模式的设计就是全局选区（不像 toolbar 能按本实例卡片过滤），
- * 所以正确修法是让同一事件只被一个实例处理：按事件对象身份登记一次。
- * WeakSet 不持有事件引用，事件被回收后自动出清。
- */
-const handledSelectionEvents = new WeakSet<Event>()
-
-/**
- * Hook 1: 划词复制/引用工具栏交互（支持 auto / toolbar / off 模式）。
- *
- * 工具栏是模块级单例，而 `conversation.input.right` 是 session 级槽位：
- * 多会话并存时每个实例都会收到 selectionchange。必须拿到 getOwnCard，
- * 只让自己的选区安装引用回调，否则最后挂载的实例会覆盖 onQuote，
- * 把 A 会话的选区写进 B 会话的输入框。
- */
-function useSelectionCopyToolbar(
-  liveRef: React.RefObject<LiveEditorContext>,
-  getOwnCard: () => Element | null,
-): void {
-  useEffect(() => {
-    // 本挂载实例在工具栏单例里的归属令牌：cleanup 只拆自己显示的那份，
-    // 多实例并存时不会拆掉别的会话正在用的工具栏。
-    const owner: object = {}
-    let timer: number | undefined
-    // 卸载代次守卫：剪贴板 Promise 与工具栏按钮回调可能在卸载后才落定，
-    // 迟到的回调不得再写 DOM（与 useRightClickPaste 的 alive 同义）。
-    let alive = true
-
-    /** execCommand 复制回退：只在真的成功时提示，失败不谎报「已复制」。 */
-    const copyViaExecCommand = (): void => {
-      if (!alive) return
-      try {
-        const ok = document.execCommand('copy')
-        if (ok) flashCopied(null, T('pill.copied'))
-      } catch { /* copy failed */ }
-    }
-
-    const copyText = (text: string, quote: boolean): void => {
-      if (!alive) return
-      const live = liveRef.current
-      if (live === null) return
-      if (quote) {
-        // 引用必须走宿主的原子 quote 插入，而不是整段 setDraft：
-        // 宿主契约明写 setDraft 会移除内联引用芯片，整段回写会静默丢掉
-        // 草稿里已有的芯片。QuoteNode 自己负责渲染与发送时的 `> ` 前缀，
-        // 这里传原始选区文本，不要预先拼 Markdown。
-        // 引用失败与粘贴失败是两种动作：失败文案由 feedback 统一选择，
-        // 不复用「粘贴位置已变化」。
-        flashQuoteResult(live.inputActions.insertQuote(text))
-        return
-      }
-      // 非安全上下文（http、file 等）里 navigator.clipboard 是 undefined：
-      // 直接读 .writeText 会同步抛 TypeError，execCommand 回退与提示永远跑不到。
-      if (typeof navigator.clipboard?.writeText !== 'function') {
-        copyViaExecCommand()
-        return
-      }
-      void navigator.clipboard.writeText(text).then(
-        () => { if (alive) flashCopied(null, T('pill.copied')) },
-        copyViaExecCommand,
-      )
-    }
-
-    const stabilize = (): void => {
-      const mode = getPrefs().copyMode
-      if (mode === 'off') {
-        hideSelectionToolbar()
-        return
-      }
-      const sel = document.getSelection()
-      if (sel === null || sel.isCollapsed || sel.rangeCount === 0) {
-        hideSelectionToolbar()
-        return
-      }
-      const text = sel.toString().trim()
-      if (text === '') {
-        hideSelectionToolbar()
-        return
-      }
-      const range = sel.getRangeAt(0)
-      const rect = range.getBoundingClientRect()
-      if (rect.width === 0 && rect.height === 0) {
-        hideSelectionToolbar()
-        return
-      }
-
-      if (mode === 'auto') {
-        hideSelectionToolbar()
-        copyText(text, false)
-        return
-      }
-
-      // toolbar 模式：只有选区落在本实例自己的输入卡片内才弹。
-      // 工具栏单例的 onQuote 会被最后挂载的实例覆盖，不判归属就会跨会话写入。
-      if (!ownsRange(range, getOwnCard())) {
-        // 只按令牌收自己显示的那份：同一 selectionchange 会送达每个实例，
-        // 无参 hide 会让 B 的选区事件收起 A 正在用的工具栏。
-        hideSelectionToolbar(owner)
-        return
-      }
-
-      // 传入选区 rect 与 onQuote 回调（复制内置于按钮内）
-      showSelectionToolbar(
-        rect,
-        () => {
-          if (!alive) return
-          hideSelectionToolbar()
-          // 150ms 防抖期间选区可能已经移走：点击时再校验一次归属，
-          // 不匹配就当作没点过，绝不写进别的会话输入框。
-          const now = document.getSelection()
-          if (now === null || now.isCollapsed || now.rangeCount === 0) return
-          if (!ownsRange(now.getRangeAt(0), getOwnCard())) return
-          copyText(text, true)
-        },
-        owner,
-      )
-    }
-
-    const onSelectionChange = (event: Event): void => {
-      const mode = getPrefs().copyMode
-      if (mode === 'off') return
-      if (mode === 'auto') {
-        // 多实例并存时同一事件对象会依次送达每个监听器：只有第一个实例
-        // 有权启动 150ms 稳定计时，否则 auto 模式会把同一选区复制 N 次、
-        // 叠 N 个提示。auto 本来就是全局选区，按事件身份仲裁是正确的。
-        if (handledSelectionEvents.has(event)) return
-        handledSelectionEvents.add(event)
-        window.clearTimeout(timer)
-        timer = window.setTimeout(stabilize, 150)
-        return
-      }
-      // toolbar 模式不能按事件身份互斥：事件只送达一次到每个实例，
-      // 第一个实例若把它登记为已处理，后挂载实例的选区就永远不弹工具栏。
-      // 每个实例同步判定选区是否落在自己卡片里，各自决定。
-      const sel = document.getSelection()
-      if (sel === null || sel.isCollapsed || sel.rangeCount === 0
-        || !ownsRange(sel.getRangeAt(0), getOwnCard())) {
-        // 不属于本实例（或没有有效选区）：同步收掉自己显示的残留工具栏，
-        // 不启动计时。必须带归属令牌：同一事件会送达每个实例，无参 hide
-        // 会把别的会话正在用的工具栏一并收起（表现为闪烁、按钮瞬间不可点）。
-        hideSelectionToolbar(owner)
-        return
-      }
-      window.clearTimeout(timer)
-      timer = window.setTimeout(stabilize, 150)
-    }
-
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') hideSelectionToolbar()
-    }
-    const onPointerDown = (e: PointerEvent): void => {
-      if (e.target instanceof Element && e.target.closest('.dsh-ph-toolbar') !== null) return
-      hideSelectionToolbar()
-    }
-    const onScroll = (): void => { hideSelectionToolbar() }
-    // 必须无参转发：addEventListener 会把 Event 作为第一个实参传入，而
-    // hideSelectionToolbar 的形参是 ownership 令牌，Event 与 barOwner 永不
-    // 相等，直接注册会让工具栏在窗口缩放时永远收不起来。
-    const onResize = (): void => { hideSelectionToolbar() }
-
-    document.addEventListener('selectionchange', onSelectionChange)
-    document.addEventListener('keydown', onKeyDown, true)
-    document.addEventListener('pointerdown', onPointerDown, true)
-    document.addEventListener('scroll', onScroll, true)
-    window.addEventListener('resize', onResize)
-
-    return () => {
-      alive = false
-      document.removeEventListener('selectionchange', onSelectionChange)
-      document.removeEventListener('keydown', onKeyDown, true)
-      document.removeEventListener('pointerdown', onPointerDown, true)
-      document.removeEventListener('scroll', onScroll, true)
-      window.removeEventListener('resize', onResize)
-      window.clearTimeout(timer)
-      // 只按归属令牌拆自己显示的那份工具栏：工具栏是模块级共享单例，
-      // 多实例并存时本实例卸载不能拆掉别的实例正在用的工具栏。
-      // 样式节点由最后一个 releaseFeedback() 回收。
-      hideSelectionToolbar(owner)
-    }
-  }, [liveRef, getOwnCard])
-}
-
-/**
- * Hook 2: 终端风格鼠标右键直接粘贴。
+ * Hook 1: 终端风格鼠标右键直接粘贴。
  */
 function useRightClickPaste(
   liveRef: React.RefObject<LiveEditorContext>,
@@ -353,9 +166,7 @@ function useRightClickPaste(
   }, [liveRef, getOwnCard])
 }
 
-/**
- * Hook 3: 提示词历史键盘事件调度与引擎动作派发。
- */
+/** Hook 2: 提示词历史键盘事件调度与引擎动作派发。 */
 function usePromptHistoryHotkeys(params: {
   engine: PromptHistoryEngine
   liveRef: React.RefObject<LiveEditorContext>
@@ -560,7 +371,6 @@ export function InputHistory(props: InputHistoryProps): React.JSX.Element {
         setEditorCaret(host, action.caret === 'start' ? 0 : action.text.length)
       })
     } else if (action.type === 'show-panel') {
-      hideSelectionToolbar()
       renderSnapshotRef.current(action.snapshot)
     } else if (action.type === 'hide-panel') {
       overlay.hide()
@@ -604,15 +414,9 @@ export function InputHistory(props: InputHistoryProps): React.JSX.Element {
     renderSnapshotRef.current = renderSnapshot
   }, [renderSnapshot])
 
-  // 挂载期间持有 feedback 的模块级共享资源（工具栏单例与懒注入样式）。
-  // `conversation.input.right` 是 session 级 list 槽位，多实例并存是常态：
-  // 卸载只释放自己的一份，最后一个持有者才真正回收（见 feedback.ts 的引用计数）。
-  useEffect(() => {
-    retainFeedback()
-    return () => {
-      overlay.destroy()
-      releaseFeedback()
-    }
+  // 浮层控制器随本实例卸载一并销毁。
+  useEffect(() => () => {
+    overlay.destroy()
   }, [overlay])
 
   // 偏好设置更新同步：订阅后立刻同步一次当前值。引擎在渲染期构造、订阅在
@@ -684,10 +488,9 @@ export function InputHistory(props: InputHistoryProps): React.JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft])
 
-  // 挂载 3 个单一职责的正交 Hooks
+  // 挂载 2 个单一职责的正交 Hooks
   usePromptHistoryHotkeys({ engine, liveRef, overlay, applyAction, getOwnCard })
   useRightClickPaste(liveRef, getOwnCard)
-  useSelectionCopyToolbar(liveRef, getOwnCard)
 
   return <span ref={markerRef} style={{ display: 'none' }} aria-hidden="true" />
 }

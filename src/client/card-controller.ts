@@ -40,13 +40,6 @@ export interface PrefsCardSnapshot {
   /** 一次性旧配置迁移是否已尝试（含已判定无需迁移）。 */
   migrated: boolean
   /**
-   * 旧版浏览器配置仍在、且一次性迁移尚未终结（成功或被判定无需迁移）。
-   *
-   * 此窗口内预设必须发全量 set：迁移的 9 字段写入排在用户操作之前，
-   * 差量预设没覆盖的字段最终会被迁移值反噬。
-   */
-  legacyPending: boolean
-  /**
    * 当前展示值：有在飞写入时是乐观草稿（立即反映用户刚点的值），
    * 全部写入结算后回到宿主快照；写失败回滚后即为回落值。
    */
@@ -66,7 +59,7 @@ export interface SettingsCardFace {
     prefsCard: HostObservable<PrefsCardSnapshot>
   }
   edit: <F extends PrefField>(field: F, next: PluginPrefs[F]) => void
-  /** 一次原子批量写入（预设档位等多字段变更）。 */
+  /** 一次原子批量写入（如上下键历史范围与镜像字段联动）。 */
   applyOps: (ops: PrefOp[]) => void
   resetAll: () => void
   healAndRegenerate: () => Promise<boolean>
@@ -121,7 +114,6 @@ export class SettingsCardController {
   private readonly scope: ConfigForm<Record<string, unknown>>
   private readonly store = createObservable<PrefsCardSnapshot>({
     available: false, writable: false, failed: false, migrated: false,
-    legacyPending: false,
     values: { ...DEFAULT_PREFS },
     healing: false, pending: false,
   })
@@ -185,7 +177,7 @@ export class SettingsCardController {
   /**
    * 一次原子批量写入：所有操作走同一次 ConfigForm.mutate。
    *
-   * 预设档位等多字段变更必须走这里：逐个 edit 会产生多次 RPC、多次落盘与
+   * 多字段变更必须走这里：逐个 edit 会产生多次 RPC、多次落盘与
    * 多次重载广播，任一写入被拒还会留下「部分字段已改」的混合配置。
    *
    * 首次显式操作同时捎带一次性旧配置迁移，但迁移与用户操作分成两次排队写入：
@@ -419,7 +411,6 @@ export class SettingsCardController {
       writable: snapshot.writable,
       failed: this.failed,
       migrated: this.migrated,
-      legacyPending: !this.migrated && readLegacyRaw() !== null,
       values: this.effectivePrefs(),
       healing: this.healing,
       pending: this.pendingWrites > 0,

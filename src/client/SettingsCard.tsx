@@ -8,10 +8,9 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { PrefsCardSnapshot } from './card-controller.ts'
-import { DEFAULT_PREFS, fullSetOps, historyLimitChoices, presetDiffOps, presetMatches } from './prefs.ts'
-import type { CopyMode, HistoryScope, PluginPrefs, PrefOp } from './prefs.ts'
+import { historyLimitChoices } from './prefs.ts'
+import type { HistoryScope, PluginPrefs, PrefOp } from './prefs.ts'
 import type { PromptHistoryKey } from './locales.ts'
-import { fillTemplate } from './locales.ts'
 
 export type SettingsCardProps = PropsRuntime<'plugins.bundle.config'>
   & PropsLocale<'dsh-prompt-history'>
@@ -22,13 +21,6 @@ export type SettingsCardProps = PropsRuntime<'plugins.bundle.config'>
     readonly resetAll: () => void
     readonly healAndRegenerate: () => Promise<boolean>
   }
-
-/** 复制方式的三个候选值，按「什么都不做 → 手动 → 自动」排列。 */
-const COPY_MODES: readonly { value: CopyMode; label: PromptHistoryKey; hint: PromptHistoryKey }[] = [
-  { value: 'off', label: 'copyMode.off', hint: 'copyMode.off.hint' },
-  { value: 'toolbar', label: 'copyMode.toolbar', hint: 'copyMode.toolbar.hint' },
-  { value: 'auto', label: 'copyMode.auto', hint: 'copyMode.auto.hint' },
-]
 
 /** 历史条数上限的档位，按从小到大排列。 */
 const MAX_HISTORY_OPTIONS: readonly { value: number; label: string }[] = [
@@ -69,87 +61,6 @@ function ToggleRow(props: {
       />
     </div>
   )
-}
-
-/**
- * 三个一键预设档位。
- *
- * 只列出「与默认值不同」的字段：预设应用时其余字段回落到默认值，
- * 这样同一份定义既用于匹配判定又用于写入，不会两处漂移。
- */
-type PresetId = 'minimal' | 'standard' | 'full'
-interface PresetDef {
-  readonly id: PresetId
-  readonly labelKey: PromptHistoryKey
-  readonly hintKey: PromptHistoryKey
-  readonly prefs: PluginPrefs
-}
-
-/**
- * 预设的基准值：直接引用默认偏好，默认值改动后三档预设同步变化，
- * 不再维护一份会静默漂移的手抄副本。
- */
-const PRESET_DEFAULTS: PluginPrefs = { ...DEFAULT_PREFS }
-
-const PRESETS: readonly PresetDef[] = [
-  {
-    id: 'minimal',
-    labelKey: 'settings.preset.minimal',
-    hintKey: 'settings.preset.minimal.hint',
-    prefs: {
-      ...PRESET_DEFAULTS,
-      doubleEsc: false,
-      relativeTime: false,
-      fuzzyMatch: false,
-      rightClickPaste: false,
-      copyMode: 'off',
-    },
-  },
-  {
-    id: 'standard',
-    labelKey: 'settings.preset.standard',
-    hintKey: 'settings.preset.standard.hint',
-    prefs: PRESET_DEFAULTS,
-  },
-  {
-    id: 'full',
-    labelKey: 'settings.preset.full',
-    hintKey: 'settings.preset.full.hint',
-    prefs: {
-      ...PRESET_DEFAULTS,
-      ignoreLeadingSpace: true,
-    },
-  },
-]
-
-/** 与某个预设逐字段比对；全部相等才算命中。 */
-function matchesPreset(prefs: PluginPrefs, def: PresetDef): boolean {
-  return presetMatches(prefs, def.prefs)
-}
-
-/**
- * 当前配置命中的预设 id；不匹配任何预设时返回 null。
- *
- * 界面上 null 表示三档预设都未选中（单选组 value 传空串），
- * 单选组的 tab stop 仍落在首项，键盘可进入并选择。
- */
-function currentPresetOf(prefs: PluginPrefs): PresetId | null {
-  const hit = PRESETS.find((def) => matchesPreset(prefs, def))
-  return hit === undefined ? null : hit.id
-}
-
-/**
- * 预设落地的唯一出口：先与当前值做 diff，再组装成一次批量写入。
- *
- * 逐字段 edit 会发出 9 次 RPC、9 次落盘与 9 次重载广播，任一写入被拒还会
- * 留下部分字段已改的混合配置；官方 settings 范式要求批量变更平铺成一次
- * mutate。diff 保证只写真正变化的字段，未变字段不重申。
- *
- * 例外是旧配置迁移尚未终结（legacyPending）：迁移的 9 字段全量写入排在
- * 本次操作之前，差量没覆盖的字段会继承迁移值，此时必须全量落地预设。
- */
-function applyPresetTo(applyOps: (ops: PrefOp[]) => void, current: PluginPrefs, def: PresetDef, legacyPending: boolean): void {
-  applyOps(legacyPending ? fullSetOps(def.prefs) : presetDiffOps(def.prefs, current))
 }
 
 /** 一组设置：标题 + 若干行。行与行之间只用细分隔线。 */
@@ -279,31 +190,12 @@ export function SettingsCardSlot(props: SettingsCardProps): React.JSX.Element | 
   const actionDisabled = controlsDisabled || snapshot.pending
   const value = snapshot.values
 
-  const copyOptions = COPY_MODES.map((mode) => ({
-    value: mode.value,
-    label: t(mode.label),
-    hint: t(mode.hint),
-  }))
-
   // schema 允许 10-1000 的任意值，界面只常驻 5 个档位：当前值不在档位里时
   // 补一项「自定义 N」，否则单选组按严格相等判定会一个都不选中。
   const maxHistoryChoices = historyLimitChoices(
     value.maxHistoryItems,
     MAX_HISTORY_OPTIONS.map((option) => option.value),
   )
-
-  // 预设档位：命中的预设高亮；都不命中时无选中项（value 传空串），不把「自定义」伪造成可选项。
-  const presetHit = currentPresetOf(value)
-  const presetHint = presetHit === null
-    ? t('settings.preset.custom.hint')
-    : t(PRESETS.find((def) => def.id === presetHit)!.hintKey)
-
-  const applyPreset = (id: string) => {
-    if (controlsDisabled) return
-    const def = PRESETS.find((candidate) => candidate.id === id)
-    if (def === undefined) return  // 未知 id 不写入任何值
-    applyPresetTo(props.applyOps, value, def, snapshot.legacyPending)
-  }
 
   const handleHeal = async () => {
     // 先撤掉上一次提示与它的定时器：否则旧定时器会提前清掉这次的提示。
@@ -351,22 +243,6 @@ export function SettingsCardSlot(props: SettingsCardProps): React.JSX.Element | 
         </div>
       ) : null}
 
-      {/* 预设档位：三档真实预设用单选组，不把「自定义」伪造成 tab；
-          当前配置不命中任何预设时无选中项（value=''），仍可 Tab 进入并选择。 */}
-      <ChoiceRow
-        title={t('settings.preset.label')}
-        hint={presetHit === null
-          ? fillTemplate(t('settings.preset.customHint'), {
-              label: t('settings.preset.custom'),
-              hint: presetHint,
-            })
-          : presetHint}
-        value={presetHit ?? ''}
-        options={PRESETS.map((def) => ({ value: def.id as string, label: t(def.labelKey), hint: '' }))}
-        disabled={controlsDisabled}
-        onChange={applyPreset}
-      />
-
       {/* 分组一：找回之前说过的话 */}
       <Group title={t('settings.group.recall')} hint={t('settings.group.recall.hint')}>
         <ToggleRow
@@ -399,10 +275,10 @@ export function SettingsCardSlot(props: SettingsCardProps): React.JSX.Element | 
           hint={t('settings.row.maxHistory.hint')}
           value={String(value.maxHistoryItems)}
           options={maxHistoryChoices.map((limit) => {
-            const preset = MAX_HISTORY_OPTIONS.find((option) => option.value === limit)
+            const known = MAX_HISTORY_OPTIONS.find((option) => option.value === limit)
             return {
               value: String(limit),
-              label: preset !== undefined ? preset.label : `${t('settings.maxHistory.custom')} ${limit}`,
+              label: known !== undefined ? known.label : `${t('settings.maxHistory.custom')} ${limit}`,
               hint: '',
             }
           })}
@@ -436,16 +312,8 @@ export function SettingsCardSlot(props: SettingsCardProps): React.JSX.Element | 
         />
       </Group>
 
-      {/* 分组三：复制与粘贴 */}
+      {/* 分组三：剪贴板 */}
       <Group title={t('settings.group.clipboard')} hint={t('settings.group.clipboard.hint')}>
-        <ChoiceRow
-          title={t('settings.row.copy')}
-          hint={t('settings.row.copy.hint')}
-          value={value.copyMode}
-          options={copyOptions}
-          disabled={controlsDisabled}
-          onChange={(next) => props.edit('copyMode', next as CopyMode)}
-        />
         <ToggleRow
           title={t('settings.row.paste')}
           hint={t('settings.row.paste.hint')}

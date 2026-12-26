@@ -6,9 +6,6 @@
  */
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 
-/** 复制方式：关闭、工具栏按钮、选中即自动复制。 */
-export type CopyMode = 'off' | 'toolbar' | 'auto'
-
 /** 上下键历史的三种作用域：仅当前会话 / 同一工作区（默认）/ 所有会话。 */
 export type HistoryScope = 'session' | 'workspace' | 'global'
 
@@ -16,13 +13,11 @@ export const HISTORY_SCOPES: readonly HistoryScope[] = ['session', 'workspace', 
 
 /** 一条路径寻址的字段写入操作，形状与宿主 remote.settings 的线格式一致。 */
 export type PrefOp =
-  | { op: 'set'; path: string[]; value: boolean | number | CopyMode | HistoryScope }
+  | { op: 'set'; path: string[]; value: boolean | number | HistoryScope }
   | { op: 'unset'; path: string[] }
 
 /** 插件的用户偏好，字段名与宿主 Config schema 一一对应。 */
 export interface PluginPrefs {
-  /** 选中文本之后的复制行为；off 表示不做任何自动复制。 */
-  copyMode: CopyMode
   /** 输入框上右键是否直接粘贴剪贴板内容。 */
   rightClickPaste: boolean
   /** 上下键历史是否启用；关闭后全部历史行为交还宿主。 */
@@ -44,7 +39,6 @@ export interface PluginPrefs {
 }
 
 export const DEFAULT_PREFS: PluginPrefs = {
-  copyMode: 'toolbar',
   rightClickPaste: true,
   historyEnabled: true,
   doubleEsc: true,
@@ -99,24 +93,13 @@ export function historyLimitChoices(current: number, presets: readonly number[])
 
 /** 字段写入顺序固定，便于宿主合并与回读时逐字段比对。 */
 const FIELDS = [
-  'copyMode', 'rightClickPaste', 'historyEnabled', 'doubleEsc',
+  'rightClickPaste', 'historyEnabled', 'doubleEsc',
   'maxHistoryItems', 'relativeTime', 'fuzzyMatch', 'historyScope',
   'globalHistory', 'ignoreLeadingSpace',
 ] as const
 
-/** 旧版浏览器配置里已被 copyMode 取代的字段。 */
-interface LegacyPrefs {
-  copyOnSelect?: unknown
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function copyModeOf(value: unknown, legacy?: unknown): CopyMode {
-  if (value === 'off' || value === 'auto' || value === 'toolbar') return value
-  // 旧字段 copyOnSelect=true 表示选中即复制，false 表示只用工具栏。
-  return typeof legacy === 'boolean' ? (legacy ? 'auto' : 'toolbar') : DEFAULT_PREFS.copyMode
 }
 
 /**
@@ -157,7 +140,6 @@ export function normalizePrefs(raw: unknown): PluginPrefs {
   if (!isRecord(raw)) return { ...DEFAULT_PREFS }
   const historyScope = historyScopeOf(raw, DEFAULT_PREFS.historyScope)
   return {
-    copyMode: copyModeOf(raw.copyMode),
     rightClickPaste: boolOf(raw.rightClickPaste, DEFAULT_PREFS.rightClickPaste),
     historyEnabled: boolOf(raw.historyEnabled, DEFAULT_PREFS.historyEnabled),
     doubleEsc: boolOf(raw.doubleEsc, DEFAULT_PREFS.doubleEsc),
@@ -170,16 +152,14 @@ export function normalizePrefs(raw: unknown): PluginPrefs {
   }
 }
 
-/** 解析旧 localStorage 载荷（含 copyOnSelect 兼容映射）。 */
+/** 解析旧 localStorage 载荷；已删除的 copyMode 与 copyOnSelect 直接忽略。 */
 export function parseLegacyPrefs(raw: string | null | undefined): PluginPrefs {
   if (raw === null || raw === undefined) return { ...DEFAULT_PREFS }
   try {
     const parsed: unknown = JSON.parse(raw)
     if (!isRecord(parsed)) return { ...DEFAULT_PREFS }
-    const legacy = parsed as LegacyPrefs
     const historyScope = historyScopeOf(parsed, DEFAULT_PREFS.historyScope)
     return {
-      copyMode: copyModeOf(parsed.copyMode, legacy.copyOnSelect),
       rightClickPaste: boolOf(parsed.rightClickPaste, DEFAULT_PREFS.rightClickPaste),
       historyEnabled: boolOf(parsed.historyEnabled, DEFAULT_PREFS.historyEnabled),
       doubleEsc: boolOf(parsed.doubleEsc, DEFAULT_PREFS.doubleEsc),
@@ -200,32 +180,9 @@ export function prefsOps(prefs: PluginPrefs): PrefOp[] {
   return FIELDS.map((field) => ({ op: 'set' as const, path: [field], value: prefs[field] }))
 }
 
-/**
- * 全量 9 字段 set：预设档位在旧配置迁移尚未终结时必须整体落地。
- *
- * 迁移同样是 9 字段全量 set，且排在用户操作之前；预设若只发差量，
- * 未被 diff 覆盖的字段最终等于迁移值而不是预设值（例如极简档本该保持
- * historyEnabled=true、globalHistory=false，却继承了旧载荷里的相反值）。
- */
-export function fullSetOps(prefs: PluginPrefs): PrefOp[] {
-  return prefsOps(prefs)
-}
-
 /** 两份偏好是否逐字段完全相同。 */
 export function prefsEqual(a: PluginPrefs, b: PluginPrefs): boolean {
   return FIELDS.every((field) => a[field] === b[field])
-}
-
-/**
- * 草稿与当前值的差异写入操作：只写真正变化的字段，未变的字段不重申。
- */
-export function draftDiffOps(
-  draft: PluginPrefs,
-  current: PluginPrefs,
-  fields: readonly PrefField[] = FIELDS,
-): PrefOp[] {
-  return fields.filter((field) => draft[field] !== current[field])
-    .map((field) => ({ op: 'set' as const, path: [field], value: draft[field] }))
 }
 
 /**
@@ -250,21 +207,6 @@ export function userOverrideUnsetOps(user: unknown): PrefOp[] {
 
 /** 一条偏好字段名。 */
 export type PrefField = keyof PluginPrefs
-
-/** 预设只改体验类字段，不碰上下键历史作用域（含旧版兼容镜像）。 */
-export const PRESET_FIELDS: readonly PrefField[] = ['copyMode', 'rightClickPaste', 'historyEnabled', 'doubleEsc',
-  'maxHistoryItems', 'relativeTime', 'fuzzyMatch', 'ignoreLeadingSpace']
-
-/** 预设是否命中：只看体验字段，忽略用户独立选择的历史作用域。 */
-export function presetMatches(current: PluginPrefs, preset: PluginPrefs): boolean {
-  return PRESET_FIELDS.every((field) => current[field] === preset[field])
-}
-
-/** 应用预设的差量写入：绝不改动 historyScope 与 globalHistory。 */
-export function presetDiffOps(preset: PluginPrefs, current: PluginPrefs): PrefOp[] {
-  return draftDiffOps(preset, current, PRESET_FIELDS)
-}
-
 
 /**
  * 配置健康度诊断报告。
@@ -318,7 +260,7 @@ export function analyzeConfigHealth(raw: unknown, userLayer?: unknown): ConfigHe
     }
   }
 
-  // 1. 检查 10 个标准字段的完整性与类型有效性
+  // 1. 检查 9 个标准字段的完整性与类型有效性
   for (const field of FIELDS) {
     if (!(field in raw) || raw[field] === undefined) {
       missingKeys.push(field)
@@ -326,8 +268,6 @@ export function analyzeConfigHealth(raw: unknown, userLayer?: unknown): ConfigHe
       const val = raw[field]
       if (field === 'historyScope') {
         if (val !== 'session' && val !== 'workspace' && val !== 'global') invalidKeys.push(field)
-      } else if (field === 'copyMode') {
-        if (val !== 'off' && val !== 'toolbar' && val !== 'auto') invalidKeys.push(field)
       } else if (field === 'maxHistoryItems') {
         // 与 normalizePrefs / extractValidConfig 共用唯一口径：
         // 10..1000 的整数才合法，字符串数字与小数同样判坏。
@@ -381,20 +321,6 @@ export function extractValidConfig(raw: unknown, fallback: PluginPrefs = DEFAULT
     }
   }
 
-  // copyMode 提取（兼容旧 copyOnSelect）
-  let copyMode: CopyMode
-  if (raw.copyMode === 'off' || raw.copyMode === 'toolbar' || raw.copyMode === 'auto') {
-    copyMode = raw.copyMode
-    salvagedCount++
-  } else if (typeof raw.copyOnSelect === 'boolean') {
-    copyMode = raw.copyOnSelect ? 'auto' : 'toolbar'
-    repairs.push(`从旧字段 copyOnSelect=${raw.copyOnSelect} 迁移 copyMode=${copyMode}`)
-    salvagedCount++
-  } else {
-    copyMode = fallback.copyMode
-    repairs.push(`copyMode 无效或缺失，采用默认值 ${copyMode}`)
-  }
-
   // 布尔字段提取
   const extractBool = (field: PrefField): boolean => {
     const val = raw[field]
@@ -420,7 +346,6 @@ export function extractValidConfig(raw: unknown, fallback: PluginPrefs = DEFAULT
   }
 
   const prefs: PluginPrefs = {
-    copyMode,
     rightClickPaste: extractBool('rightClickPaste'),
     historyEnabled: extractBool('historyEnabled'),
     doubleEsc: extractBool('doubleEsc'),

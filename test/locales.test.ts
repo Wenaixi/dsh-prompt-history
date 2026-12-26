@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { zh, en, fillTemplate } from '../src/client/locales.ts'
+import { zh, en } from '../src/client/locales.ts'
 
 const rootDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 
@@ -64,7 +64,7 @@ function stripComments(source: string): string {
  *
  * 先剥注释再找引号字面量：只写在注释里的键不算消费者（这正是旧门禁的漏洞）。
  * 不限定必须是 `T('key')` 的直接调用，因为有一批键是数据表里的字面量
- * （如 `label: 'copyMode.off'`），随后由 `t(option.label)`、`translate(unitKey)`
+ * （如 `label: 'settings.scope.session'`），随后由 `t(option.label)`、`translate(unitKey)`
  * 动态翻译；把它们排除掉会让合法键全部误报。
  */
 function hasConsumer(source: string, key: string): boolean {
@@ -110,34 +110,6 @@ test('粘贴被拒的反馈在两种语言里都有文案', () => {
   for (const key of ['pill.pasteDenied', 'pill.insertDenied']) {
     assert.ok(key in zh, `中文缺 ${key}`)
     assert.ok(key in en, `英文缺 ${key}`)
-  }
-})
-
-test('预设自定义提示的分隔符随语言本地化：中文全角冒号，英文半角冒号', () => {
-  // 分隔符不能硬编码在组件里：英文界面曾因此出现中文全角冒号。
-  assert.match(zh['settings.preset.customHint'], /：/, '中文模板必须用全角冒号')
-  assert.equal(zh['settings.preset.customHint'].includes(': '), false, '中文模板不得混入英文冒号')
-  assert.match(en['settings.preset.customHint'], /: /, '英文模板必须用半角冒号加空格')
-  assert.equal(en['settings.preset.customHint'].includes('：'), false, '英文模板不得出现全角冒号')
-
-  assert.equal(
-    fillTemplate(zh['settings.preset.customHint'], { label: zh['settings.preset.custom'], hint: '说明' }),
-    '自定义：说明',
-  )
-  assert.equal(
-    fillTemplate(en['settings.preset.customHint'], { label: en['settings.preset.custom'], hint: 'details' }),
-    'Custom: details',
-  )
-  // 漏传的占位符原样保留，便于发现调用错误。
-  assert.equal(fillTemplate('{label}: {hint}', { label: 'L' }), 'L: {hint}')
-})
-
-test('引用失败与粘贴失败的提示各自独立：文案不得互相复用', () => {
-  // 粘贴失败 = 位置失效；引用失败 = 引用插入被拒。复用会让用户排查错方向。
-  for (const [name, dict] of [['zh', zh], ['en', en]] as const) {
-    assert.ok('pill.quoteDenied' in dict, `${name} 缺 pill.quoteDenied`)
-    assert.notEqual(dict['pill.quoteDenied'], dict['pill.insertDenied'],
-      `${name} 的引用失败与粘贴失败必须是两条不同文案`)
   }
 })
 

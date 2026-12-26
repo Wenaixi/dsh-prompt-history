@@ -10,7 +10,6 @@
     - id: dsh-prompt-history
       name: "@wenaixi/dsh-prompt-history"
       config:
-        copyMode: toolbar
         rightClickPaste: true
         historyEnabled: true
         doubleEsc: true

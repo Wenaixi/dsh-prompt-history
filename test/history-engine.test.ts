@@ -1183,7 +1183,7 @@ test('31b. 同一次补丁同时打开 globalHistory 与 historyEnabled：会话
   engine.switchSession('sess-both')
   assert.deepEqual(engine.getHistory(), [], '关闭态绑定应清空历史环')
 
-  // 设置卡预设一次性写 9 个字段：两个开关会在同一次 updateConfig 里翻转。
+  // 设置卡一次批量写入多个字段：两个开关会在同一次 updateConfig 里翻转。
   engine.updateConfig({ historyEnabled: true, globalHistory: true })
 
   assert.deepEqual(

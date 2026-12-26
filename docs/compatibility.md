@@ -76,7 +76,7 @@ service.sessionOf = (scope) => {
    - 草稿里插一个文件引用 chip → 按 Enter → 历史里那条**不应**带 `/reference` 前缀
    - 输入 `/plan /ds` → 确认行内技能补全能弹出
    - 双击 Esc 打开历史面板 → 上下键回填、右键粘贴
-4. 设置卡片的 9 个开关改动后，刷新页面确认值还在
+4. 设置卡片各配置项改动后，刷新页面确认值还在
 
 ## 五、真实 Context 测试能测什么、测不到什么
 
@@ -102,8 +102,7 @@ service.sessionOf = (scope) => {
 宿主 `workspaces` 快照的稳定 UUID 与成员 `sessionIds` 聚合同工作区成员日志；`global`
 聚合全部会话日志。切换范围只是切换派生视图，不复制、不改写、不删除任何会话日志；
 工作区未解析或宿主没有工作区服务时保守退回当前会话。**双击 Esc 与 Ctrl+R 打开的
-历史搜索始终只读当前会话日志**，不受上下键作用域影响。内置预设（含「增强」档）不会
-改变 `historyScope`。
+历史搜索始终只读当前会话日志**，不受上下键作用域影响。
 
 配额异常不再静默：`save` 捕获（典型是 `QuotaExceededError`）后先 `console.debug`
 留痕并返回失败，调用方保留内存记录与旧键、不覆盖旧数据；`persistCurrent` 同时
@@ -119,8 +118,8 @@ service.sessionOf = (scope) => {
 
 ## 七、客户端产物体积声明
 
-`lib/client.js` 的 gzip 体积（`zlib.gzipSync(data, { level: 9 })`）**权威区间：约 52-58 KB**。
-README 对外宣称约 55 KB（±5% 容差内），CLAUDE.md 只作镜像记录。
+`lib/client.js` 的 gzip 体积（`zlib.gzipSync(data, { level: 9 })`）**权威区间：约 45-50 KB**。
+README 对外宣称约 47 KB（±5% 容差内），CLAUDE.md 只作镜像记录。
 
 区间会随每次构建漂移：声明必须覆盖实测值，`test/docs-consistency.test.ts` 的 D6
 直接量产物并对照本节。本文件是被 git 跟踪的，所以这条检查在 CI 里同样生效；

@@ -5,7 +5,7 @@
  * 配置通路完全走官方组合，不自建任何 HTTP 端点：
  *   设置卡 -> ConfigForm(Host 表单) -> remote.settings -> 宿主 ctx.settings -> profile patch
  * configForms 是可选服务，用 ctx.inject 动态获取：宿主没有配置服务时静默降级，
- * 输入历史、复制引用与右键粘贴照常工作，只是没有配置入口。
+ * 输入历史与右键粘贴照常工作，只是没有配置入口。
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 // Type-only: SlotMap merges for the mounted slots plus the `configForms` service.
@@ -20,7 +20,7 @@ import { SettingsCardController } from './card-controller.ts'
 import { NS, en, zh } from './locales.ts'
 import { clearTranslator, setTranslator } from './i18n.ts'
 import { bindHostForm } from './prefs.ts'
-import { releaseFeedback, retainFeedback } from './feedback.ts'
+import { disposeFeedback } from './feedback.ts'
 import { hasInlineSlash } from './claim-guard.ts'
 import { installInputTriggerPatch, type TriggerService } from './input-triggers.ts'
 import { bindWorkspaces, type WorkspaceListLike } from './workspace-context.ts'
@@ -45,7 +45,6 @@ const SETTINGS_CSS = [
   '.dsh-ph-groupTitle{margin:0;font-size:13px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-secondary);}',
   '.dsh-ph-groupHint{margin:0;font-size:12.5px;line-height:18px;color:var(--dsw-alias-label-tertiary);}',
   '.dsh-ph-groupBody{display:flex;flex-direction:column;}',
-  '.dsh-ph-preset{display:flex;margin:6px 0 2px;}',
   '.dsh-ph-advanced{margin-top:22px;}',
   '.dsh-ph-advancedSummary{cursor:pointer;user-select:none;list-style:none;}',
   // CSS 转义只接受十六进制位：`▾` 里的 u 会被当作字面量，界面直接显示 "u25be"。
@@ -87,13 +86,8 @@ export function apply(ctx: ClientContext): void {
     }
   }, 'dsh-prompt-history: dictionaries')
 
-  // 共享 feedback 单例（划词工具栏与懒注入样式）的插件级持有。
-  // cordis 卸载 effect 是并发执行、没有顺序保证，靠引用计数消解先后：
-  // 插件纤维持有一份，实例各自持有自己那份，最后一个释放者才真正回收。
-  ctx.effect(() => {
-    retainFeedback()
-    return () => { releaseFeedback() }
-  }, 'dsh-prompt-history: shared feedback')
+  // 插件卸载时回收仍在计时中的瞬时提示 pill，避免节点与定时器滞留。
+  ctx.effect(() => () => { disposeFeedback() }, 'dsh-prompt-history: transient feedback')
 
   ctx.effect(() => ctx.slots.inject('conversation.input.right', () => ctx.slots.register(
     { name: 'conversation.input.right', id: 'dsh-prompt-history' },

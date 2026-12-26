@@ -274,7 +274,6 @@ test('D14 英文 README 配置表的设置名与 locales.ts 的 en 文案逐行�
   // 同一张设置在 README 与设置卡上用两个名字，用户按 README 找不到开关。
   // 逐行对照字典，而不是只钉其中一行。
   const titleKeyOf: Record<string, keyof typeof en> = {
-    copyMode: 'settings.row.copy',
     historyEnabled: 'settings.row.history',
     doubleEsc: 'settings.row.doubleEsc',
     maxHistoryItems: 'settings.row.maxHistory',
@@ -299,7 +298,7 @@ test('D14 英文 README 配置表的设置名与 locales.ts 的 en 文案逐行�
     seen.add(key)
   }
   assert.deepEqual([...seen].sort(), Object.keys(titleKeyOf).sort(),
-    '配置表必须覆盖全部 9 个设置项')
+    '配置表必须覆盖全部 8 个设置项')
   assert.equal(read('README.md').includes('Cross-session history'), false,
     'README.md 不得把设置项称为 Cross-session history（界面叫 Cross-session memory）')
 })
