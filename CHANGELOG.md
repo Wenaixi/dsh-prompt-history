@@ -6,6 +6,26 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **DSH 依赖与兼容区间对齐 0.4.0-alpha.1**：`engines.dsh` 改为 `>=0.4.0-alpha.1 <=0.4.99`，移除旧 0.3 线支持；
+  peerDependencies 的 cordis / schemastery 对齐宿主随带的 `^4.2.2-alpha.4` / `^3.20.2-alpha.4`，DSH 系 peer 收窄为
+  `>=0.4.0-alpha.1 <=0.4.99`。devDependencies 升到 `0.4.0-alpha.1` 这一代（cordis `4.2.2-alpha.4`、
+  schemastery `~3.20.2-alpha.4`）。
+
+- **依赖单实例**：`pnpm-workspace.yaml` 增加 cordis / schemastery 的 `overrides`，消除 DSH 传递依赖
+  （`cordis-plugin-loader` 等）把 schemastery 解析成 alpha.3 时与根声明 alpha.4 并存的双实例，避免 TS2742。
+
+- **文档与门禁**：`upgrade-contract.test.ts` U1/U2/U3/U5/U6 迁到 0.4 版本表；README 两版徽章显示 0.4.x，
+  聊天快照读取面改述为 `order` + `nodes.get(key)`；CLAUDE.md 顶部基线更新。
+
+### Removed
+
+- **旧宿主兼容分支**：移除 `src/client/editor.ts` 与 `history-overlay.ts` 对原生 `textarea` 编辑器的兼容
+  （0.4.0-alpha.1 固定为 Lexical contenteditable `[data-composer-input]`）；移除 `InputHistory.tsx` 对旧宿主
+  `legacy.nodes` 的回退（新版 `ChatSnapshot` 只有 `order/nodes/locations/navigation/timeline`）。
+  测试桩与 `test/editor.test.ts` 同步迁移。
+
 ## [2.9.0] - 2026-12-22
 
 ### Added

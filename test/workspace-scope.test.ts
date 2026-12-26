@@ -93,7 +93,7 @@ test('工作区模式：同工作区成员会话共享上下键视图，跨工�
   assert.deepEqual(storage.load(), [], '新版本不写共享缓存副本；全局旧归档才用 global 键')
 })
 
-test('工作区未解析或旧宿主无 workspaces 服务：只显示当前会话，成员列表就绪后无损聚合', () => {
+test('工作区未解析或 workspaces 服务未挂载：只显示当前会话，成员列表就绪后无损聚合', () => {
   const storage = new MemoryStorage()
   storage.save([{ text: 'existing from older session', time: 1000, seq: 1 }], 'older-session')
 

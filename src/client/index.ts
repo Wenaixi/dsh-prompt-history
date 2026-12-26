@@ -100,9 +100,9 @@ export function apply(ctx: ClientContext): void {
     InputHistory,
   )), 'dsh-prompt-history: composer input slot')
 
-  // 可选订阅宿主工作区列表（@deepseek-ai/dsh-api-workspace-controller 的公共
-  // workspaces 服务）：只用于把上下键历史按工作区 UUID 分组。旧宿主或未启用
-  // ui-workspace 时 inject 回调不激活，引擎保守退回当前会话私环，不影响其余功能。
+  // 订阅宿主工作区列表（@deepseek-ai/dsh-api-workspace-controller 的公共
+  // workspaces 服务）：只用于把上下键历史按工作区 UUID 分组。服务未就绪时 inject
+  // 回调等待激活；会话尚未归属任何工作区时引擎退回当前会话私环，不影响其余功能。
   ctx.inject(['workspaces'], (raw) => {
     raw.effect(() => {
       const service = (raw as unknown as { workspaces?: { list?: WorkspaceListLike } }).workspaces

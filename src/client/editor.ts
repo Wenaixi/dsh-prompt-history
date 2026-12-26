@@ -1,13 +1,13 @@
 /**
- * DSH 0.3.0-rc.4 输入框编辑器底层适配器。
+ * DSH 0.4.0-alpha.1 输入框编辑器底层适配器。
  *
- * 现代 DSH 采用 Lexical contenteditable 宿主（`[data-composer-input]`），
- * 内部草稿修改通过 `inputActions.setDraft` 流转，选区与光标映射通过 DOM Selection 与 TreeWalker 计算；
- * 同时保持对原生单行与多行编辑器的容积适配。精准判定视觉与逻辑行首末行，防止方向键历史回溯误吞正常多行光标移动。
+ * DSH 采用 Lexical contenteditable 宿主（`[data-composer-input]`），
+ * 内部草稿修改通过 `inputActions.setDraft` 流转，选区与光标映射通过 DOM Selection 与 TreeWalker 计算。
+ * 精准判定视觉与逻辑行首末行，防止方向键历史回溯误吞正常多行光标移动。
  */
 
 export const COMPOSER_CARD = '[data-composer-card]'
-/** The Lexical contenteditable host attribute (rc.4). */
+/** The Lexical contenteditable host attribute. */
 const EDITOR_HOST = '[data-composer-input]'
 
 /**
@@ -38,15 +38,13 @@ export function ownsRange(range: Range | null, card: Element | null): boolean {
 }
 
 /**
- * The composer editor host (textarea on old DSH, contenteditable on new), if any.
+ * The composer editor host (Lexical contenteditable), if any.
  * @param card - composer card to search; undefined = whole document, null = no card (returns null).
  */
-export function editorHost(card?: Element | null): HTMLTextAreaElement | HTMLElement | null {
-  // undefined（不传）保持旧的全局查找；显式 null 表示没有归属卡片，直接返回 null。
+export function editorHost(card?: Element | null): HTMLElement | null {
+  // undefined（不传）保持全局查找；显式 null 表示没有归属卡片，直接返回 null。
   const root = card === undefined ? document.querySelector<HTMLElement>(COMPOSER_CARD) : card
   if (root === null) return null
-  const textarea = root.querySelector<HTMLTextAreaElement>('textarea')
-  if (textarea !== null) return textarea
   return root.querySelector<HTMLElement>(EDITOR_HOST)
 }
 
@@ -54,7 +52,6 @@ export function editorHost(card?: Element | null): HTMLTextAreaElement | HTMLEle
 export function isEditorTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false
   if (target.closest(COMPOSER_CARD) === null) return false
-  if (target instanceof HTMLTextAreaElement) return true
   return target.closest(EDITOR_HOST) !== null
 }
 
@@ -67,8 +64,7 @@ export function editorFocused(card?: Element | null): boolean {
 }
 
 /** The editor host's current plain text (its own content, not the draft mirror). */
-export function editorText(host: HTMLTextAreaElement | HTMLElement): string {
-  if (host instanceof HTMLTextAreaElement) return host.value
+export function editorText(host: HTMLElement): string {
   return host.textContent ?? ''
 }
 
@@ -114,23 +110,16 @@ function hostOffsetOf(host: HTMLElement, node: Node, offset: number): number {
   return acc
 }
 
-/** Focus the editor host without scrolling (textarea or contenteditable). */
-export function focusEditor(host: HTMLTextAreaElement | HTMLElement): void {
+/** Focus the editor host without scrolling. */
+export function focusEditor(host: HTMLElement): void {
   host.focus({ preventScroll: true })
 }
 
 /**
  * The editor's selection as draft-text offsets [start, end), or null when the
- * editor is not the active selection owner. Exact on a textarea; best-effort
- * on the contenteditable (maps the DOM Selection through its text content).
+ * editor is not the active selection owner (maps the DOM Selection through its text content).
  */
-export function editorSelectionOffsets(host: HTMLTextAreaElement | HTMLElement): { start: number; end: number } | null {
-  if (host instanceof HTMLTextAreaElement) {
-    if (document.activeElement !== host) return null
-    const start = host.selectionStart ?? 0
-    const end = host.selectionEnd ?? start
-    return { start, end }
-  }
+export function editorSelectionOffsets(host: HTMLElement): { start: number; end: number } | null {
   if (document.activeElement !== host) {
     const hostNode = host.contains(document.activeElement) ? document.activeElement : null
     if (hostNode === null) return null
@@ -147,13 +136,7 @@ export function editorSelectionOffsets(host: HTMLTextAreaElement | HTMLElement):
 }
 
 /** The editor's selected text ('' when there is no selection inside it). */
-export function editorSelectedText(host: HTMLTextAreaElement | HTMLElement): string {
-  if (host instanceof HTMLTextAreaElement) {
-    if (document.activeElement !== host) return ''
-    const start = host.selectionStart ?? 0
-    const end = host.selectionEnd ?? start
-    return end > start ? host.value.slice(start, end) : ''
-  }
+export function editorSelectedText(host: HTMLElement): string {
   const sel = document.getSelection()
   if (sel === null || sel.isCollapsed || sel.rangeCount === 0) return ''
   const { anchorNode, focusNode } = sel
@@ -290,51 +273,25 @@ function isContentEditableCaretLastLine(host: HTMLElement): boolean {
   return !hasBrInRange(anchor, sel.anchorOffset, host, host.childNodes.length)
 }
 
-/** Whether the caret sits on the first line of the draft (or the draft is single-line). */
-export function isCaretOnFirstLine(host: HTMLTextAreaElement | HTMLElement, draft?: string): boolean {
-  if (host instanceof HTMLTextAreaElement) {
-    const text = draft ?? editorText(host)
-    const firstBreak = text.indexOf('\n')
-    if (firstBreak === -1) return true
-    return editorCaretOffset(host) <= firstBreak
-  }
-  // contenteditable 不走 draft 换行下标捷径：editorSelectionOffsets 量的是 DOM 文本偏移，
+/** Whether the caret sits on the first visual/logical line of the contenteditable editor. */
+export function isCaretOnFirstLine(host: HTMLElement): boolean {
+  // 不走 draft 换行下标捷径：editorSelectionOffsets 量的是 DOM 文本偏移，
   // 而 draft 是宿主的 clipboardText 投影（段落间有换行、chip 是 clipboardText 而非 DOM label），
   // 两个坐标系不可比，拿它们比较会把多行历史回填后的光标误判成非首行。
   return isContentEditableCaretFirstLine(host)
 }
 
-/** Whether the caret sits on the last line of the draft (or the draft is single-line). */
-export function isCaretOnLastLine(host: HTMLTextAreaElement | HTMLElement, draft?: string): boolean {
-  if (host instanceof HTMLTextAreaElement) {
-    const text = draft ?? editorText(host)
-    const lastBreak = text.lastIndexOf('\n')
-    if (lastBreak === -1) return true
-    return editorCaretOffset(host) > lastBreak
-  }
-  // 同上：DOM 偏移与草稿投影偏移不可比，完全交给几何与 DOM 结构判定。
+/** Whether the caret sits on the last visual/logical line of the contenteditable editor. */
+export function isCaretOnLastLine(host: HTMLElement): boolean {
   return isContentEditableCaretLastLine(host)
-}
-
-/** The editor caret's offset into the draft text. */
-function editorCaretOffset(host: HTMLTextAreaElement | HTMLElement): number {
-  if (host instanceof HTMLTextAreaElement) {
-    return host.selectionStart ?? 0
-  }
-  return editorSelectionOffsets(host)?.start ?? 0
 }
 
 /**
  * Move the editor caret to a draft-text offset (used to park the caret after
- * an insertion). Exact on a textarea; best-effort collapse on the
- * contenteditable (falls back to leaving the caret wherever the editor put it).
+ * an insertion). Best-effort collapse on the contenteditable (falls back to
+ * leaving the caret wherever the editor put it).
  */
-export function setEditorCaret(host: HTMLTextAreaElement | HTMLElement, offset: number): void {
-  if (host instanceof HTMLTextAreaElement) {
-    const clamp = Math.max(0, Math.min(offset, host.value.length))
-    host.setSelectionRange(clamp, clamp)
-    return
-  }
+export function setEditorCaret(host: HTMLElement, offset: number): void {
   // 空输入框或 0 偏移兜底：直接锚定在首段容器起点，防止因找不到 Text 节点静默丢失光标
   if (offset === 0 || (host.textContent ?? '') === '') {
     const target = host.firstElementChild ?? host

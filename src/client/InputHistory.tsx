@@ -53,17 +53,16 @@ const OPEN_MENU = '[role="listbox"], [data-trigger-menu]'
 export const BUSY_PHASES: ReadonlySet<string> = new Set(['adjudicating', 'submitting', 'sending'])
 
 /**
- * 本插件实际读取的 Chat 快照面（DSH 0.3.0-rc.4 契约的最小只读子集）。
+ * 本插件实际读取的 Chat 快照面（DSH 0.4.0-alpha.1 契约的最小只读子集）。
  *
  * 不通过 `declare module` 把它合并进宿主公开接口：真实 ChatSnapshot 的
- * order/nodes/legacy 都是必填字段，简化的可选形状一旦合并就会与
+ * order/nodes/locations/navigation/timeline 都是必填字段，简化的可选形状一旦合并就会与
  * dsh-client-ui-chat 的真实声明冲突（TS2717），并且会随 lib/types 一起发布。
  * 读取点做局部断言，宿主接口保持原样。
  */
 interface ChatSnapshotLike {
   readonly order?: readonly string[]
   readonly nodes?: { get?: (key: string) => unknown }
-  readonly legacy?: { readonly nodes?: readonly unknown[] }
 }
 
 /** views 读取面的最小结构：只声明本插件用到的 get('chat')。 */
@@ -385,8 +384,8 @@ function usePromptHistoryHotkeys(params: {
       if (BUSY_PHASES.has(live.phase) || live.removed) return
 
       const host = editorHost(card)
-      const isFirst = host !== null ? isCaretOnFirstLine(host, live.draft) : true
-      const isLast = host !== null ? isCaretOnLastLine(host, live.draft) : true
+      const isFirst = host !== null ? isCaretOnFirstLine(host) : true
+      const isLast = host !== null ? isCaretOnLastLine(host) : true
 
       const { handled, action } = engine.onKeyDown({
         key: e.key,
@@ -437,18 +436,12 @@ export function InputHistory(props: InputHistoryProps): React.JSX.Element {
     (c?.views as unknown as ChatViewsLike | undefined)?.get('chat')) as ChatSnapshotLike | undefined
   const rawNodes = useMemo(() => {
     if (chat === undefined) return []
-    // 优先从 order + nodes.get 提取
-    if (Array.isArray(chat.order) && typeof chat.nodes?.get === 'function') {
-      const fromOrder = chat.order
-        .map((key) => chat.nodes?.get?.(key))
-        .filter((n): n is unknown => n !== null && n !== undefined)
-      if (fromOrder.length > 0) return fromOrder
-    }
-    // 次选从 legacy.nodes 提取（当 order 尚未投影或为空时）
-    if (Array.isArray(chat.legacy?.nodes) && chat.legacy.nodes.length > 0) {
-      return [...chat.legacy.nodes]
-    }
-    return []
+    // 0.4.0-alpha.1 的 ChatSnapshot 已无 legacy 字段：只从 order + nodes.get 提取，
+    // order 尚未投影或为空时返回空列表（误删风险由输入端本地历史环兜底）。
+    if (!Array.isArray(chat.order) || typeof chat.nodes?.get !== 'function') return []
+    return chat.order
+      .map((key) => chat.nodes?.get?.(key))
+      .filter((n): n is unknown => n !== null && n !== undefined)
   }, [chat])
   const messages = useMemo(
     () => rawNodes.map(promptMessage).filter((m): m is PromptMessage => m !== null),

@@ -250,23 +250,23 @@ test('D12 compatibility 文档描述 sessionOf 还原为恢复原始描述符而
   assert.ok(text.includes('自有属性描述符'), 'compatibility.md 必须说明恢复的是原始自有属性描述符')
 })
 
-test('D13 双语 README 不再承诺宿主快照零丢条目；回退条件限定为 order 未投影或为空', () => {
-  // InputHistory.tsx 只在 order 映射结果为空时才读 legacy.nodes；order 非空时
-  // 它直接返回 order 的映射结果，并不会合并 legacy.nodes。README 原先承诺
-  // 「事件窗口裁剪时自动回退、零丢条目、零截断」，与实现不符。
+test('D13 双语 README 说明聊天快照读取面为 order + nodes（不再写 legacy.nodes 回退）', () => {
+  // DSH 0.4.0-alpha.1 的 ChatSnapshot 已无 legacy 字段；InputHistory.tsx 只从
+  // order + nodes.get 提取，order 未投影或为空时返回空列表。
+  // README 原先承诺「事件窗口裁剪时自动回退、零丢条目、零截断」，与实现不符，也不得再写 legacy.nodes。
   const en = read('README.md')
   const zh = read('README.zh.md')
   assert.equal(en.includes('zero truncation'), false,
-    'README.md 不得再承诺零截断：order 非空时并不合并 legacy.nodes')
+    'README.md 不得再承诺零截断')
   assert.equal(en.includes('zero dropped prompts'), false,
     'README.md 不得再承诺零丢条目')
   assert.equal(zh.includes('0 有损截断'), false,
-    'README.zh.md 不得再承诺零截断：order 非空时并不合并 legacy.nodes')
+    'README.zh.md 不得再承诺零截断')
   assert.equal(zh.includes('0 丢条目'), false,
     'README.zh.md 不得再承诺零丢条目')
   for (const [file, text] of [['README.md', en], ['README.zh.md', zh]] as const) {
-    assert.ok(text.includes('legacy.nodes'), `${file} 必须写明回退源是 legacy.nodes`)
-    assert.ok(text.includes('order'), `${file} 必须写明回退条件是 order 未投影或为空`)
+    assert.equal(text.includes('legacy.nodes'), false, `${file} 不得再写旧宿主的 legacy.nodes 回退`)
+    assert.ok(text.includes('order'), `${file} 必须写明读取面包含 order`)
   }
 })
 

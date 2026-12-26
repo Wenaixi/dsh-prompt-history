@@ -4,7 +4,7 @@
 
 [![npm](https://img.shields.io/npm/v/@wenaixi%2Fdsh-prompt-history?label=npm&color=CB3837)](https://www.npmjs.com/package/@wenaixi/dsh-prompt-history)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-0.3.x-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.4.x-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-5FA04E)](https://nodejs.org)
 [![pnpm](https://img.shields.io/badge/pnpm-%3E%3D11-F69220)](https://pnpm.io)
 
@@ -88,7 +88,7 @@ dsh plugin --profile <profile> remove @wenaixi/dsh-prompt-history
 
 ### 4. 全形态用户输入与长会话无损回溯
 - **全形态输入深度支持**：不仅支持常规提问，更全面覆盖斜杠命令（如 `/plan`、`/help` 等，100% 还原 `/cmd args` 原始命令原型）、交互问答确认与动态命令输入。
-- **长会话双源容灾（Dual-Source Fallback）**：优先读取宿主聊天视口（`order` + `nodes`），仅当 `order` 尚未投影或为空时才回退底层 `legacy.nodes`；长会话历史回溯的无损性由输入端本地历史环保证，不依赖宿主快照。
+- **聊天快照读取面**：通过宿主聊天视口的 `order` + `nodes.get(key)` 提取消息；`order` 尚未投影或为空时返回空列表（DSH 0.4 已移除旧宿主的备用全量节点回退）。长会话历史回溯的无损性由输入端本地历史环保证，不依赖宿主快照。
 - **会话无缝切换与权威 seq 去重**：切换会话时毫秒级即时响应式吸收，本地即发即入库草稿与服务端真实回声精准融合，新会话绝对纯净不串味。
 
 ### 5. 选中文本复制与引用
