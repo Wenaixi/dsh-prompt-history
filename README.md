@@ -211,6 +211,9 @@ The client bundle is emitted as a standard DSH `__ModuleLoader__` CJS factory cl
 
 ## FAQ
 
+**Why did the preset tiers and selection toolbar disappear after upgrading to 2.11.0?**
+2.11.0 removed the one-click setup presets (Minimal / Standard / Extended) and the "After selecting text" toolbar, copy-on-select and quote insertion. Selecting text no longer triggers any plugin action; history recall and right-click paste are unchanged. Legacy `copyMode` / `copyOnSelect` keys left in old profiles or localStorage are ignored: they neither block plugin loading nor prevent other settings from being saved.
+
 **Why does modifying settings fail with `settings/rejected` after an upgrade?**
 The Host usually rejects a save because a value is invalid (for example a history limit outside 10-1000). Click "Auto-heal now" on the settings card: it rewrites all 9 fields with the current valid values and resubmits them to the Host.
 

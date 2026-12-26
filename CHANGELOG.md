@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-26
+
 ### Removed
 
 - **设置卡预设档位**：删除「常用配置一键套用」的极简 / 标准 / 增强三档预设及其匹配与差量写入逻辑；
@@ -659,7 +661,8 @@
 - 修复 2.0.1 客户端从未加载成功：tsdown 产物注册 id 仍是旧名 `dsh-prompt-history`，与改名后的包名 `@wenaixi/dsh-prompt-history` 不一致，client-modules 报 `loaded without registering` 导致整条 client bundle 无法激活；产物 id 与配置插槽 key 一并修正为包名。
 - `cordis.patch.yml` 与 schema 默认值逐字段对齐，消除 config-editor 深比较判定差异。
 
-[Unreleased]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.10.0...HEAD
+[Unreleased]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.11.0...HEAD
+[2.11.0]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.10.0...v2.11.0
 [2.10.0]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.9.0...v2.10.0
 [2.9.0]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.10...v2.9.0
 [2.8.10]: https://github.com/Wenaixi/dsh-prompt-history/compare/v2.8.9...v2.8.10

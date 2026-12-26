@@ -1,6 +1,6 @@
 {
   "name": "@wenaixi/dsh-prompt-history",
-  "version": "2.10.0",
+  "version": "2.11.0",
   "description": "DeepSeek Harness plugin: Claude Code-style prompt history, double-Esc picker & right-click paste | DeepSeek Harness 插件：Claude Code 风格上下键历史回溯、双击 Esc 历史搜索与鼠标右键直接粘贴",
   "keywords": [
     "dsh",

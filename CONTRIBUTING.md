@@ -59,3 +59,11 @@ pnpm verify:tokens test/fixtures/ui-theme-rc4
    - `docs: 完善中英双语说明文档与快捷键速查表`
    - `test: 新增模糊匹配与时间格式化用例`
 2. **分支流程**：基于 `main` 分支拉取功能分支，开发完成并确保门禁全绿后发起 Pull Request。
+
+## 发布流程
+
+1. 更新 `package.json` 版本与 `CHANGELOG.md`（运行版本段与 compare 链接），同步双语文档、README 体积声明与 `docs/compatibility.md`。
+2. 在本地依次跑完上面的七道门禁，确保 `lib/` 为当前源码的新构建。
+3. 创建带注释标签（标签名必须是 `v` 加 `package.json.version`），推送到 `origin/main` 与同名标签。
+4. 标签推送会触发 `.github/workflows/release.yml`：先做类型检查、构建、单测、打包清单、徽章与 tag 匹配校验，再发布校验过的 tgz 到 npm 并创建 GitHub Release。
+5. 发布后在 npm `dist-tags.latest` 与 GitHub Release 双向核验；不在本机直接 `npm publish`。

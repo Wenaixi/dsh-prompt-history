@@ -124,3 +124,14 @@ README 对外宣称约 47 KB（±5% 容差内），CLAUDE.md 只作镜像记录�
 区间会随每次构建漂移：声明必须覆盖实测值，`test/docs-consistency.test.ts` 的 D6
 直接量产物并对照本节。本文件是被 git 跟踪的，所以这条检查在 CI 里同样生效；
 写进本地记忆库 CLAUDE.md 的区间则永远进不了 CI。
+
+## 八、2.11.0 移除功能与旧配置兼容
+
+- 2.11.0 删除设置卡的「常用配置一键套用」预设（极简 / 标准 / 增强）与「选中文本后」
+  的弹出工具栏、选中即复制和引用插入（`copyMode` 的 `toolbar` / `auto`），剪贴板分组
+  只保留右键直接粘贴。
+- `copyMode` 已从 Host Schema、`cordis.patch.yml`、客户端 `PluginPrefs` 与设置卡移除；
+  旧 profile 的 `cordis.patch.yml` 或旧 localStorage 中若仍带 `copyMode` / `copyOnSelect`，
+  加载与写入时会被忽略，不会报 `settings/rejected`，也不影响其它字段。一次性旧配置迁移
+  只写当前 9 个字段；这里是兼容忽略而非主动迁移删除旧键。
+- 历史回溯、三态 `historyScope`、Ctrl+R、双击 Esc 与右键直接粘贴保持不变。
