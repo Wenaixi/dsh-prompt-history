@@ -4,7 +4,7 @@
 
 [![npm](https://img.shields.io/npm/v/@wenaixi%2Fdsh-prompt-history?label=npm&color=CB3837)](https://www.npmjs.com/package/@wenaixi/dsh-prompt-history)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-0.3.x-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.4.x-7c3aed)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-5FA04E)](https://nodejs.org)
 [![pnpm](https://img.shields.io/badge/pnpm-%3E%3D11-F69220)](https://pnpm.io)
 
@@ -88,7 +88,7 @@ Client-side architectural boundaries:
 
 ### 4. Universal Input Formats & Lossless Long-Session Recall
 - **Universal input format coverage**: seamlessly supports standard prompts as well as slash commands (faithfully reconstructing full `/cmd args` prototypes), interactive question replies, and dynamic command inputs.
-- **Dual-source fallback for long sessions**: the engine reads the host chat viewport (`order` + `nodes`) first and falls back to `legacy.nodes` only when `order` is not yet projected or empty. Lossless recall of long sessions is guaranteed by the input-side local history ring, not by the host snapshot.
+- **Chat snapshot read surface**: the engine reads the host chat viewport through `order` + `nodes.get(key)`; when `order` is not yet projected or empty it returns no messages (DSH 0.4 removed the legacy-node fallback). Lossless recall of long sessions is guaranteed by the input-side local history ring, not by the host snapshot.
 - **Instant reactive sync & seq deduplication**: instant reconciliation upon session switching; optimistic local drafts seamlessly merge with authoritative host echo events with zero cross-session pollution.
 
 ### 5. Text Selection Copy & Quotation

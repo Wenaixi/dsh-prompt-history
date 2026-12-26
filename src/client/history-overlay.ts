@@ -128,13 +128,11 @@ const ROW_TEXT_CSS = 'min-width:0;white-space:nowrap;overflow:hidden;text-overfl
  * anchor（composer 卡片）内真正持焦点的编辑器元素。
  *
  * 按设计焦点始终留在 composer（README「keyboard focus remains on the
- * composer」）：Lexical 宿主是 contenteditable，旧宿主是 textarea。
+ * composer」）：DSH 0.4.0-alpha.1 使用 Lexical contenteditable 宿主。
  * aria-activedescendant 只有设在持焦点的组合控件上才会被读屏播报。
  */
 function focusedEditorIn(anchor: Element | null): HTMLElement | null {
   if (anchor === null) return null
-  const textarea = anchor.querySelector<HTMLTextAreaElement>('textarea')
-  if (textarea !== null) return textarea
   return anchor.querySelector<HTMLElement>('[contenteditable="true"]')
 }
 

@@ -57,10 +57,9 @@ class FakeElement extends FakeNode {
     }
     return null
   }
-  /** 只实现 editorHost 用到的两种选择器：原生 textarea 与 Lexical 编辑宿主。 */
+  /** 只实现 editorHost 用到的 Lexical 编辑宿主选择器。 */
   querySelector(selector: string): FakeElement | null {
-    const want = selector === 'textarea' ? 'TEXTAREA'
-      : selector === '[data-composer-input]' ? 'EDITOR'
+    const want = selector === '[data-composer-input]' ? 'EDITOR'
       : null
     if (want === null) return null
     const visit = (n: FakeElement): FakeElement | null => {
@@ -74,13 +73,6 @@ class FakeElement extends FakeNode {
     }
     return visit(this)
   }
-}
-
-class FakeTextArea extends FakeElement {
-  override nodeName: string = 'TEXTAREA'
-  value: string = ''
-  selectionStart: number = 0
-  selectionEnd: number = 0
 }
 
 const FAKE_NODE_FILTER = { SHOW_ELEMENT: 1, SHOW_TEXT: 4 }
@@ -111,7 +103,6 @@ function withFakeDom<T>(globals: Record<string, unknown>, run: () => T): T {
 /** editor.ts 在调用期才读取的全局；document 由各用例单独给。 */
 const domGlobals = (document?: unknown): Record<string, unknown> => ({
   Element: FakeElement,
-  HTMLTextAreaElement: FakeTextArea,
   NodeFilter: FAKE_NODE_FILTER,
   ...(document === undefined ? {} : { document }),
 })
@@ -236,38 +227,6 @@ test('withFakeDom：作用域结束即还原被改写的全局，不泄漏给后
   assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'Element'), elementBefore,
     '作用域结束后 Element 必须还原为原描述符')
   assert.equal('document' in globalThis, false, '作用域结束后 document 必须被删除，而不是留给下一个用例')
-})
-
-test('textarea: 单行文本光标任意位置既是首行也是末行', () => {
-  withFakeDom(domGlobals(), () => {
-    const ta = new FakeTextArea()
-    ta.value = 'hello world'
-    ta.selectionStart = 5
-    assert.equal(isCaretOnFirstLine(ta as unknown as HTMLTextAreaElement), true)
-    assert.equal(isCaretOnLastLine(ta as unknown as HTMLTextAreaElement), true)
-  })
-})
-
-test('textarea: 多行文本首行、中行、末行精准区分', () => {
-  withFakeDom(domGlobals(), () => {
-    const ta = new FakeTextArea()
-    ta.value = 'line1\nline2\nline3'
-
-    // 第一行中段
-    ta.selectionStart = 3
-    assert.equal(isCaretOnFirstLine(ta as unknown as HTMLTextAreaElement), true)
-    assert.equal(isCaretOnLastLine(ta as unknown as HTMLTextAreaElement), false)
-
-    // 第二行中段
-    ta.selectionStart = 8
-    assert.equal(isCaretOnFirstLine(ta as unknown as HTMLTextAreaElement), false)
-    assert.equal(isCaretOnLastLine(ta as unknown as HTMLTextAreaElement), false)
-
-    // 第三行中段
-    ta.selectionStart = 15
-    assert.equal(isCaretOnFirstLine(ta as unknown as HTMLTextAreaElement), false)
-    assert.equal(isCaretOnLastLine(ta as unknown as HTMLTextAreaElement), true)
-  })
 })
 
 test('contenteditable (Lexical 段落模型): 修复多段落无 br 导致的致命误判', () => {
@@ -531,10 +490,14 @@ test('多卡片并存：composerCardOf 按事件目标归属，editorHost(card) 
   card1.selector = '[data-composer-card]'
   const card2 = new FakeElement()
   card2.selector = '[data-composer-card]'
-  const ta1 = new FakeTextArea()
-  const ta2 = new FakeTextArea()
-  card1.appendChild(ta1)
-  card2.appendChild(ta2)
+  const ed1 = new FakeElement()
+  ed1.nodeName = 'EDITOR'
+  ed1.selector = '[data-composer-input]'
+  const ed2 = new FakeElement()
+  ed2.nodeName = 'EDITOR'
+  ed2.selector = '[data-composer-input]'
+  card1.appendChild(ed1)
+  card2.appendChild(ed2)
   const inner = new FakeElement()
   card2.appendChild(inner)
 
@@ -546,8 +509,8 @@ test('多卡片并存：composerCardOf 按事件目标归属，editorHost(card) 
   withFakeDom(domGlobals(document), () => {
     assert.equal(composerCardOf(inner as unknown as EventTarget), card2, '必须返回事件目标最近的卡片')
     assert.equal(composerCardOf(new FakeElement() as unknown as EventTarget), null, '卡片外的事件不得命中任何卡片')
-    assert.equal(editorHost(), ta1, '不传卡片时保持旧的全局行为')
-    assert.equal(editorHost(card2 as unknown as Element), ta2, '传入卡片时必须只在该卡片内查找，不能落到全局第一个卡片')
+    assert.equal(editorHost(), ed1, '不传卡片时保持全局查找')
+    assert.equal(editorHost(card2 as unknown as Element), ed2, '传入卡片时必须只在该卡片内查找，不能落到全局第一个卡片')
     assert.equal(editorHost(null), null, '显式 null 表示没有归属卡片，不得回退全局第一张卡片')
   })
 })
@@ -557,19 +520,23 @@ test('editorHost/editorFocused：显式 null 不回落全局首卡', () => {
   card1.selector = '[data-composer-card]'
   const card2 = new FakeElement()
   card2.selector = '[data-composer-card]'
-  const ta1 = new FakeTextArea()
-  const ta2 = new FakeTextArea()
-  card1.appendChild(ta1)
-  card2.appendChild(ta2)
+  const ed1 = new FakeElement()
+  ed1.nodeName = 'EDITOR'
+  ed1.selector = '[data-composer-input]'
+  const ed2 = new FakeElement()
+  ed2.nodeName = 'EDITOR'
+  ed2.selector = '[data-composer-input]'
+  card1.appendChild(ed1)
+  card2.appendChild(ed2)
   const document = {
-    activeElement: ta1,
+    activeElement: ed1,
     querySelector: (sel: string) => (sel === '[data-composer-card]' ? card1 : null),
   }
   withFakeDom(domGlobals(document), () => {
     assert.equal(editorHost(null), null)
     assert.equal(editorFocused(null), false, '没有归属卡片时不得把焦点判到全局第一张卡片')
-    assert.equal(editorHost(), ta1, '不传参仍保持全局首卡兼容')
-    assert.equal(editorHost(card2 as unknown as Element), ta2)
+    assert.equal(editorHost(), ed1, '不传参仍保持全局首卡查找')
+    assert.equal(editorHost(card2 as unknown as Element), ed2)
   })
 })
 
@@ -731,9 +698,9 @@ test('contenteditable: 多段落草稿的末行判定不拿 DOM 偏移与草稿�
   const last = paragraphs[2]!
 
   withFakeDom(domGlobals(editableDocument(host, { anchorNode: last, anchorOffset: 0 })), () => {
-    assert.equal(isCaretOnLastLine(host as unknown as HTMLElement, 'a\nb\nc'), true,
+    assert.equal(isCaretOnLastLine(host as unknown as HTMLElement), true,
       '第三段行首必须判为末行，不能被「DOM 偏移 < 草稿末换行下标」误导')
-    assert.equal(isCaretOnFirstLine(host as unknown as HTMLElement, 'a\nb\nc'), false,
+    assert.equal(isCaretOnFirstLine(host as unknown as HTMLElement), false,
       '第三段行首不是首行')
   })
 })
@@ -760,13 +727,12 @@ test('contenteditable: chip 的 DOM label 与 clipboardText 长度不同，不�
   host.appendChild(p1)
   host.appendChild(p2)
 
-  // 草稿投影：引号块的 clipboardText 远长于 DOM label，后面还有一段回答。
-  const draft = '> a much longer quoted passage\n\nanswer'
+  // 引号块的 clipboardText 远长于 DOM label，后面还有一段回答：结论不得受长度差影响。
 
   withFakeDom(domGlobals(editableDocument(host, { anchorNode: answer, anchorOffset: 3 })), () => {
-    assert.equal(isCaretOnLastLine(host as unknown as HTMLElement, draft), true,
+    assert.equal(isCaretOnLastLine(host as unknown as HTMLElement), true,
       'chip 长度差不得把末段光标误判为非末行')
-    assert.equal(isCaretOnFirstLine(host as unknown as HTMLElement, draft), false,
+    assert.equal(isCaretOnFirstLine(host as unknown as HTMLElement), false,
       '第二段光标不是首行')
   })
 })
@@ -847,11 +813,9 @@ test('contenteditable：setEditorCaret 多段末尾仍落在最后文本节点�
   })
 })
 
-test('R39-17a. isEditorTarget 路由：只接管卡片内编辑器（textarea / contenteditable）的目标', () => {
+test('R39-17a. isEditorTarget 路由：只接管卡片内 contenteditable 编辑器的目标', () => {
   const card = new FakeElement()
   card.selector = '[data-composer-card]'
-  const ta = new FakeTextArea()
-  card.appendChild(ta)
   const editor = new FakeElement()
   editor.selector = '[data-composer-input]'
   card.appendChild(editor)
@@ -862,7 +826,6 @@ test('R39-17a. isEditorTarget 路由：只接管卡片内编辑器（textarea / 
   const outside = new FakeElement()
 
   withFakeDom(domGlobals(), () => {
-    assert.equal(isEditorTarget(ta as unknown as EventTarget), true, '卡片内 textarea 必须接管')
     assert.equal(isEditorTarget(editor as unknown as EventTarget), true, 'contenteditable 宿主必须接管')
     assert.equal(isEditorTarget(inner as unknown as EventTarget), true, 'contenteditable 内部节点必须接管')
     assert.equal(isEditorTarget(plain as unknown as EventTarget), false, '卡片内普通元素不得接管')
@@ -871,12 +834,7 @@ test('R39-17a. isEditorTarget 路由：只接管卡片内编辑器（textarea / 
   })
 })
 
-test('R39-17b. editorSelectedText：textarea 与 contenteditable 的选区读取', () => {
-  const ta = new FakeTextArea()
-  ta.value = 'hello world'
-  ta.selectionStart = 6
-  ta.selectionEnd = 11
-
+test('R39-17b. editorSelectedText：contenteditable 的选区读取', () => {
   const host = new FakeElement()
   const p1 = new FakeElement()
   p1.nodeName = 'P'
@@ -891,7 +849,7 @@ test('R39-17b. editorSelectedText：textarea 与 contenteditable 的选区读取
   host.appendChild(p1)
   host.appendChild(p2)
 
-  let active: FakeNode = ta
+  const active: FakeNode = host
   let collapsed = false
   let anchor: FakeNode = t1
   const focus: FakeNode = t2
@@ -909,15 +867,6 @@ test('R39-17b. editorSelectedText：textarea 与 contenteditable 的选区读取
   }
 
   withFakeDom(domGlobals(document), () => {
-    assert.equal(editorSelectedText(ta as unknown as HTMLTextAreaElement), 'world', '有选区时返回选中文本')
-    ta.selectionStart = ta.selectionEnd = 3
-    assert.equal(editorSelectedText(ta as unknown as HTMLTextAreaElement), '', '无选区时为空')
-    ta.selectionStart = 6
-    ta.selectionEnd = 11
-    active = host
-    assert.equal(editorSelectedText(ta as unknown as HTMLTextAreaElement), '', '未聚焦的 textarea 不返回选区')
-    active = ta
-
     assert.equal(editorSelectedText(host as unknown as HTMLElement), 'b\ncd', 'contenteditable 多行选区原样返回')
     collapsed = true
     assert.equal(editorSelectedText(host as unknown as HTMLElement), '', '折叠选区为空')
@@ -927,15 +876,10 @@ test('R39-17b. editorSelectedText：textarea 与 contenteditable 的选区读取
   })
 })
 
-test('R39-17c. focusEditor：无滚动地聚焦 host，且不改变现有选区', () => {
-  const ta = new FakeTextArea()
-  ta.value = 'abc'
-  ta.selectionStart = 1
-  ta.selectionEnd = 2
+test('R39-17c. focusEditor：无滚动地聚焦 host', () => {
+  const host = new FakeElement()
   withFakeDom(domGlobals(), () => {
-    focusEditor(ta as unknown as HTMLTextAreaElement)
-    assert.deepEqual(ta.focusedWith, { preventScroll: true }, '必须用 preventScroll 聚焦，避免页面跳动')
-    assert.equal(ta.selectionStart, 1, '聚焦不得改动选区起点')
-    assert.equal(ta.selectionEnd, 2, '聚焦不得改动选区终点')
+    focusEditor(host as unknown as HTMLElement)
+    assert.deepEqual(host.focusedWith, { preventScroll: true }, '必须用 preventScroll 聚焦，避免页面跳动')
   })
 })

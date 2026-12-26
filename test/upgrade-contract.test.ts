@@ -32,33 +32,28 @@ const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf-
 /** 宿主闸门的同一组判定选项。 */
 const HOST_OPTS = { includePrerelease: true }
 
-test('U1 engines.dsh 放行整条 0.3 线（>=0.3.0-0 <=0.3.99），拒绝更低与更高版本', () => {
+test('U1 engines.dsh 只放行整条 0.4 线（>=0.4.0-alpha.1 <=0.4.99），拒绝旧 0.3 与 0.5 起版本', () => {
   const range = pkg.engines.dsh
-  assert.equal(range, '>=0.3.0-0 <=0.3.99', '引擎区间必须与本文档基线同值')
+  assert.equal(range, '>=0.4.0-alpha.1 <=0.4.99', '引擎区间必须与本文档基线同值')
 
-  // 必过：0.3.0 整条预发布线 + 正式版 + 上界哨兵。
-  for (const v of ['0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0', '0.3.99']) {
+  // 必过：0.4.0 整条预发布线 + 正式版 + 上界哨兵。
+  for (const v of ['0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-rc.1', '0.4.0', '0.4.99']) {
     assert.equal(semver.satisfies(v, range, HOST_OPTS), true, `${v} 必须判为兼容`)
   }
 
-  // 必拒：低于 0.3.0 的一切，以及高于 0.3.99 的版本。
-  for (const v of ['0.2.3-alpha.4', '0.2.2-rc.5', '0.3.100', '0.4.0']) {
+  // 必拒：旧 0.3 线、低于 0.4.0-alpha.1 的预发布，以及 0.5.0 起的版本。
+  for (const v of ['0.3.0-alpha.1', '0.3.0-rc.4', '0.3.0-rc.5', '0.3.0', '0.3.99', '0.4.0-0', '0.5.0-alpha.1', '0.5.0']) {
     assert.equal(semver.satisfies(v, range, HOST_OPTS), false, `${v} 必须判为不兼容`)
   }
 
-  // 反例守卫：以下写法都曾用过或几乎用过，必须保持「对当前判定点给出错误答案」。
-  // 它们证明 U1 的合同不是空话——每种错写法都要在真实版本点上露出破绽。
-  for (const wrong of ['>=0.2.2-rc.1 <0.3.0-0', '>=0.2.2-rc.1 <=0.2.3-alpha.4']) {
-    assert.equal(semver.satisfies('0.3.0-alpha.1', wrong, HOST_OPTS), false,
-      `${wrong} 本应拒绝 0.3.0-alpha.1，这条守卫用于确认反例仍然有效`)
+  // 反例守卫：旧区间与丢掉预发布下界的写法必须对当前判定点给出错误答案。
+  for (const wrong of ['>=0.3.0-0 <=0.3.99', '>=0.4.0 <=0.4.99']) {
+    assert.equal(semver.satisfies('0.4.0-alpha.1', wrong, HOST_OPTS), false,
+      `${wrong} 本应拒绝 0.4.0-alpha.1，这条守卫用于确认反例仍然有效`)
   }
-  // 旧区间 `>=0.2.2-rc.1 <=0.3.0-rc.3`：会错误拒绝正式版 0.3.0 与上界哨兵 0.3.99。
-  // 这正是把区间换到 `>=0.3.0-0 <=0.3.99` 的理由；改回去上面必过名单立刻变红。
-  assert.equal(semver.satisfies('0.3.0', '>=0.2.2-rc.1 <=0.3.0-rc.3', HOST_OPTS), false,
-    '<=0.3.0-rc.3 会错误拒绝 0.3.0 正式版，U1 的新区间必须放行它')
-  // 裸下界 `>=0.3.0`（无 `-0`）：在 includePrerelease 下会拒掉当前发布的 rc.2。
-  assert.equal(semver.satisfies('0.3.0-rc.2', '>=0.3.0 <=0.3.99', HOST_OPTS), false,
-    '裸 >=0.3.0 会误拒 0.3.0-rc.2，下界必须带 -0')
+  // 下界丢预发布后缀的 >=0.4.0 在 includePrerelease 下会拒掉当前发布的 0.4.0-alpha.1。
+  assert.equal(semver.satisfies('0.4.0-alpha.1', '>=0.4.0 <=0.4.99', HOST_OPTS), false,
+    '裸 >=0.4.0 会误拒 0.4.0-alpha.1，下界必须带预发布后缀')
 })
 
 test('U2 devDependencies 的 dsh 家族与 cordis/schemastery 同一代', () => {
@@ -67,24 +62,24 @@ test('U2 devDependencies 的 dsh 家族与 cordis/schemastery 同一代', () => 
   const dshPkgs = Object.entries(dev).filter(([name]) => name.startsWith('@deepseek-ai/dsh'))
   assert.ok(dshPkgs.length > 0, '必须声明 dsh 家族 devDependencies')
   for (const [name, version] of dshPkgs) {
-    assert.equal(version, '0.3.0-rc.4', `${name} 必须与宿主 0.3.0-rc.4 同代`)
+    assert.equal(version, '0.4.0-alpha.1', `${name} 必须与宿主 0.4.0-alpha.1 同代`)
   }
-  assert.equal(dev['@deepseek-ai/cordis'], '4.2.1', 'cordis 必须是正式版 4.2.1')
-  assert.equal(dev['@deepseek-ai/schemastery'], '~3.20.1', 'schemastery 必须是 3.20.1 线')
+  assert.equal(dev['@deepseek-ai/cordis'], '4.2.2-alpha.4', 'cordis 必须与宿主随带的 4.2.2-alpha.4 同代')
+  assert.equal(dev['@deepseek-ai/schemastery'], '~3.20.2-alpha.4', 'schemastery 必须与宿主随带的 3.20.2-alpha.4 同代')
 })
 
 test('U3 cordis peer 与 devDependency 同代，React 声明对齐宿主模块表', () => {
-  assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'], '^4.2.0',
-    'cordis 4.1 删掉了字符串 ctx.root，peer 必须锁在 4.2 线')
+  assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'], '^4.2.2-alpha.4',
+    'cordis peer 必须接受宿主随带的 4.2.2-alpha.4')
   // schemastery 是宿主提供的运行期依赖（与 dsh-ctxlift/dsh-ponytail/dsh-superpower 同族声明一致）。
   // 只写在 devDependencies 里，tsdown 会把它当普通依赖把整份实现内联进 lib/index.js，
   // 运行期就出现插件与宿主两份 schemastery 实例；声明成 peer 后构建期自动外部化。
-  assert.equal(pkg.peerDependencies['@deepseek-ai/schemastery'], '^3.20.0',
+  assert.equal(pkg.peerDependencies['@deepseek-ai/schemastery'], '^3.20.2-alpha.4',
     'schemastery 必须声明为 peer，构建期才能外部化、运行期复用宿主实例')
-  // 其余 dsh-* peer 下限抬到 0.3 线（`-0` 放行预发布线），上界由 engines 独占门禁。
+  // 其余 dsh-* peer 收窄到 0.4 线（旧 0.3 兼容已移除），上界由 engines 独占门禁。
   const dshPeers = Object.entries(pkg.peerDependencies).filter(([name]) => name.startsWith('@deepseek-ai/dsh'))
   for (const [name, range] of dshPeers) {
-    assert.equal(range, '>=0.3.0-0', `${name} 的宿主代下界必须保持 >=0.3.0-0`)
+    assert.equal(range, '>=0.4.0-alpha.1 <=0.4.99', `${name} 的宿主代范围必须与 engines.dsh 同值`)
   }
   // 浏览器模块表的 React 由宿主的 @deepseek-ai/dsh-client-ui-react 行供给，rc.1 定在 ^19.3.1。
   // 插件自带的 React 副本不会进页面，它只服务类型检查与单测；写成 18 线会让类型与运行时错代。
@@ -136,9 +131,9 @@ test('U6 CLAUDE.md 的宿主基线记录与 package.json devDependencies 同源'
     return
   }
   const doc = fs.readFileSync(docPath, 'utf-8')
-  assert.match(doc, /0\.3\.0-rc\.4/, '基线必须写当前宿主 0.3.0-rc.4')
-  assert.match(doc, /cordis 4\.2\.1/, '基线必须写 cordis 4.2.1')
-  assert.match(doc, /schemastery 3\.20\.1/, '基线必须写 schemastery 3.20.1')
+  assert.match(doc, /0\.4\.0-alpha\.1/, '基线必须写当前宿主 0.4.0-alpha.1')
+  assert.match(doc, /cordis 4\.2\.2-alpha\.4/, '基线必须写 cordis 4.2.2-alpha.4')
+  assert.match(doc, /schemastery 3\.20\.2-alpha\.4/, '基线必须写 schemastery 3.20.2-alpha.4')
   assert.doesNotMatch(doc, /cordis 4\.2\.0|schemastery 3\.20\.0/,
     '不得残留旧基线（4.2.0 / 3.20.0）')
 })
@@ -183,18 +178,18 @@ test('U7 engines.node 与 Node 徽章同源，@types/node 与 CI 跟随声明下
     '24.0.0 低于下限 24.22.3，必须被判为不满足')
 })
 
-test('U5 README 徽章如实显示新区间归约值 0.3.x 而不是哨兵号 0.3.99', async () => {
+test('U5 README 徽章如实显示新区间归约值 0.4.x 而不是哨兵号 0.4.99', async () => {
   // 徽章由 scripts/update-badges.mjs 从 engines.dsh 推导，是给用户看的承诺。
-  // 新区间 `>=0.3.0-0 <=0.3.99` 放行整条 0.3 线（含正式版），上界 `<=0.3.99` 是
-  // 人工哨兵（拒绝 0.3.100 与 0.4.0），徽章应显示 `0.3.x` 而非哨兵号本身。
+  // 新区间 `>=0.4.0-alpha.1 <=0.4.99` 放行整条 0.4 线（含正式版），上界 `<=0.4.99` 是
+  // 人工哨兵（拒绝 0.4.100 与 0.5.0），徽章应显示 `0.4.x` 而非哨兵号本身。
   // 其余归约对照继续保留，用于证明徽章规则没有被压成同一个标签。
   const script = path.join(rootDir, 'scripts', 'update-badges.mjs')
   const { badgeText } = (await import(`file://${script}`)) as {
     badgeText: (range: string | undefined) => string | null
   }
-  assert.equal(badgeText(pkg.engines.dsh), '0.3.x',
-    '新区间放行整条 0.3 线，徽章必须显示 0.3.x 而不是哨兵 0.3.99')
-  // 对照：旧精确上界仍原样显示，证明归约规则区分了「精确钉版」与「整线放行」。
+  assert.equal(badgeText(pkg.engines.dsh), '0.4.x',
+    '新区间放行整条 0.4 线，徽章必须显示 0.4.x 而不是哨兵 0.4.99')
+  // 对照：精确上界原样显示，证明归约规则区分了「精确钉版」与「整线放行」。
   assert.equal(badgeText('>=0.2.2-rc.1 <=0.3.0-rc.3'), '0.3.0-rc.3',
     '旧精确上界原样显示 0.3.0-rc.3')
   assert.equal(badgeText('>=0.2.2-rc.1 <0.3.0'), '0.3.x',
@@ -206,9 +201,9 @@ test('U5 README 徽章如实显示新区间归约值 0.3.x 而不是哨兵号 0.
   assert.equal(badgeText('>=0.2.2-rc.1'), '0.2.2-rc.1+', '无上限时如实写明下界')
 
   // 两个 README 的徽章必须已经按上式更新过，否则脚本与文档已经漂移。
-  // shields.io 把 `-` 转义成 `--`，所以路径段是 `DSH-0.3.x`。
+  // shields.io 把 `-` 转义成 `--`，所以路径段是 `DSH-0.4.x`。
   for (const file of ['README.md', 'README.zh.md']) {
     const readme = fs.readFileSync(path.join(rootDir, file), 'utf-8')
-    assert.ok(readme.includes('badge/DSH-0.3.x'), `${file} 的徽章必须显示 0.3.x`)
+    assert.ok(readme.includes('badge/DSH-0.4.x'), `${file} 的徽章必须显示 0.4.x`)
   }
 })
